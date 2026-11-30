@@ -1,12 +1,11 @@
 import Foundation
 import GRDB
 
-/// Discovers Devin CLI transcripts and the session → project map.
+/// Discovers Devin CLI fallback transcripts and the session → project map.
 ///
 /// Root: `$XDG_DATA_HOME/devin/cli` (default `~/.local/share/devin/cli`).
-/// Transcripts live at `transcripts/*.json` (ATIF schema, append-only in
-/// practice); `sessions.db` maps `sessions.id` (transcript
-/// `session_id`) to `working_directory`. Both are read strictly
+/// Transcripts live at `transcripts/*.json` (ATIF schema).
+/// `sessions.db` maps `sessions.id` to `working_directory`. Both are read strictly
 /// read-only; a missing or busy database degrades to "unknown" project
 /// attribution plus one warning instead of failing the source.
 public enum DevinDataSource {

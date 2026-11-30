@@ -152,7 +152,13 @@ public struct UsageRepository: Sendable {
                 }
             }
 
+            let nativeDevinSessions = try reconcileDevinTranscripts(events: events, db: db)
             for event in events {
+                if event.agent == .devin, event.parser == .devin,
+                   nativeDevinSessions.contains(event.sessionId),
+                   !event.id.hasPrefix(DevinNativeUsageReader.eventIDPrefix) {
+                    continue
+                }
                 eventsAdded += try insertEvent(event, db: db)
             }
             for prompt in prompts {
@@ -206,6 +212,34 @@ public struct UsageRepository: Sendable {
                 error: error
             )
         }
+    }
+
+    private func reconcileDevinTranscripts(events: [UsageEvent], db: Database) throws -> Set<String> {
+        let devinEvents = events.lazy.filter { $0.agent == .devin && $0.parser == .devin }
+        let prefix = DevinNativeUsageReader.eventIDPrefix
+        let pattern = prefix + "*"
+        let incomingNative = Set(devinEvents.filter { $0.id.hasPrefix(prefix) }.map(\.sessionId))
+        for session in incomingNative {
+            try db.execute(sql: """
+                DELETE FROM usage_events
+                 WHERE agent = 'devin' AND parser = 'devin' AND session_id = ? AND id NOT GLOB ?
+                """, arguments: [session, pattern])
+        }
+
+        // An export can change between native checkpoints, or arrive while
+        // the native database is temporarily unavailable.
+        let transcriptSessions = Set(devinEvents.filter { !$0.id.hasPrefix(prefix) }.map(\.sessionId))
+        var covered = incomingNative
+        for session in transcriptSessions.subtracting(incomingNative) {
+            let indexed = try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (
+                    SELECT 1 FROM usage_events WHERE agent = 'devin' AND parser = 'devin'
+                      AND session_id = ? AND id GLOB ?
+                )
+                """, arguments: [session, pattern]) ?? false
+            if indexed { covered.insert(session) }
+        }
+        return covered
     }
 
     /// Atomically replaces the authoritative Cursor dashboard snapshot in the

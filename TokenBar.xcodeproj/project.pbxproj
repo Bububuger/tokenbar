@@ -22,6 +22,7 @@
 		12D4C8F15AC82AAA42690BC2 /* GrokUsageEventSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 943CC5F75A48CE64D4EA3348 /* GrokUsageEventSource.swift */; };
 		13473CCEC11872670DEB7346 /* PromptTemplatePreviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84ED46F5F5614A4628F27FFC /* PromptTemplatePreviewTests.swift */; };
 		13C6A572B337CECA1363DD7B /* WarpUsageParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98C0AAB42EE381A923F00048 /* WarpUsageParserTests.swift */; };
+		1561FD040230D2F633C46CE7 /* DevinNativeUsageReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BDA206B9DDAFBFDBFC4AA5 /* DevinNativeUsageReader.swift */; };
 		16AEBA4083FC671B7F624893 /* PiDataSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE2EA89ADD46A6D77CD10133 /* PiDataSourceTests.swift */; };
 		19F556FC44FDA1BA8BC35444 /* Aggregation.swift in Sources */ = {isa = PBXBuildFile; fileRef = E15456AA376C9D15A280DE88 /* Aggregation.swift */; };
 		1A79012C6BB812370D346EB8 /* RuntimeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6127B31ADF0D7B1BBA11F078 /* RuntimeModels.swift */; };
@@ -321,6 +322,7 @@
 		0156934F790518872E076FB3 /* DetailComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailComponents.swift; sourceTree = "<group>"; };
 		018014789378DE377F9BB0DE /* OpenClawDataSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenClawDataSource.swift; sourceTree = "<group>"; };
 		027ADBCCA6A492DCDEAEBF1D /* dsh-legacy.jsonl */ = {isa = PBXFileReference; path = "dsh-legacy.jsonl"; sourceTree = "<group>"; };
+		02BDA206B9DDAFBFDBFC4AA5 /* DevinNativeUsageReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevinNativeUsageReader.swift; sourceTree = "<group>"; };
 		0515DE0C5058FD1FFBECF38D /* DevinDataSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevinDataSource.swift; sourceTree = "<group>"; };
 		05D7242ABE159C8BDF5567A8 /* zstd.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = zstd.h; sourceTree = "<group>"; };
 		07CED31408E5040D3129BBEA /* KimiUsageParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KimiUsageParserTests.swift; sourceTree = "<group>"; };
@@ -700,6 +702,7 @@
 				D6AAB9FE4623E8A4A823BF12 /* CursorUsageEventSource.swift */,
 				A743CA750D3CFE4FC91B4BCC /* CustomSources.swift */,
 				0515DE0C5058FD1FFBECF38D /* DevinDataSource.swift */,
+				02BDA206B9DDAFBFDBFC4AA5 /* DevinNativeUsageReader.swift */,
 				3909C38DA3128E18F1CDBBD1 /* DevinUsageEventSource.swift */,
 				2E0199F0D8EFAC5FAEFCE323 /* DiscoveryCache.swift */,
 				CE8BD26F9019A108F50D1AA2 /* DshDataSource.swift */,
@@ -1438,6 +1441,7 @@
 				FDF48676257E6E736FD2FE48 /* CursorUsageParser.swift in Sources */,
 				513DCC357C218176290A7D7D /* CustomSources.swift in Sources */,
 				71064C433080FAF676384186 /* DevinDataSource.swift in Sources */,
+				1561FD040230D2F633C46CE7 /* DevinNativeUsageReader.swift in Sources */,
 				FBB190743145B41E03B1D07A /* DevinUsageEventSource.swift in Sources */,
 				3DF25C14603ACC9CA2157E45 /* DevinUsageParser.swift in Sources */,
 				07266E8C169D80625B191574 /* DiscoveryCache.swift in Sources */,

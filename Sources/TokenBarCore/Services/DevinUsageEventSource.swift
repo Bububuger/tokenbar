@@ -1,9 +1,7 @@
 import Foundation
 
-/// Devin transcript source: static JSON files re-read on change (Gemini
-/// pattern), with fingerprint-based skip so unchanged transcripts cost
-/// nothing on refresh. A changed file is parsed whole. The checkpoint
-/// replaces stored rows for that path with the events from the current file.
+/// Imports native requests from Devin's local database and retains ATIF
+/// transcript coverage for sessions without native usage.
 public struct DevinUsageEventSource: InspectableUsageEventSource, ResourceBudgetedUsageEventSource, @unchecked Sendable {
     public let sourceName = "Devin"
     public let rootPath: String
@@ -65,6 +63,29 @@ public struct DevinUsageEventSource: InspectableUsageEventSource, ResourceBudget
         var nextWatermarks: [SourceWatermark] = []
         var replacementPaths: Set<String> = []
         var warnings: [UsageSourceWarning] = []
+
+        let nativePath = URL(fileURLWithPath: rootPath).appendingPathComponent("sessions.db").path
+        if fileManager.fileExists(atPath: nativePath) {
+            do {
+                if let snapshot = try DevinNativeUsageReader.load(
+                    path: nativePath, watermark: watermarks[nativePath], referenceDate: referenceDate
+                ) {
+                    events.append(contentsOf: snapshot.events)
+                    nextWatermarks.append(snapshot.watermark)
+                    if snapshot.incompleteRequests > 0 {
+                        warnings.append(UsageSourceWarning(
+                            sourceName: sourceName, sourcePath: nativePath, lineNumber: nil,
+                            message: "Devin native usage skipped \(snapshot.incompleteRequests) incomplete request nodes"
+                        ))
+                    }
+                }
+            } catch {
+                warnings.append(UsageSourceWarning(
+                    sourceName: sourceName, sourcePath: nativePath, lineNumber: nil,
+                    message: "Devin native usage database could not be read: \(error.localizedDescription)"
+                ))
+            }
+        }
 
         if let readError = projectIndex.readError {
             warnings.append(
@@ -166,7 +187,7 @@ public struct DevinUsageEventSource: InspectableUsageEventSource, ResourceBudget
             environment: environment,
             homeDirectory: homeDirectory
         )
-        let discoveredCount = (try? DevinDataSource.discoverTranscriptFiles(
+        let transcriptCount = (try? DevinDataSource.discoverTranscriptFiles(
             rootDirectory: rootDirectory,
             fileManager: fileManager,
             environment: environment,
@@ -176,7 +197,9 @@ public struct DevinUsageEventSource: InspectableUsageEventSource, ResourceBudget
             sourceName: sourceName,
             rootPath: rootPath,
             isReadable: fileManager.isReadableFile(atPath: root),
-            discoveredFileCount: discoveredCount
+            discoveredFileCount: transcriptCount + (fileManager.fileExists(
+                atPath: URL(fileURLWithPath: root).appendingPathComponent("sessions.db").path
+            ) ? 1 : 0)
         )
     }
 

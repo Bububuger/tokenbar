@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import TokenBarCore
 
@@ -259,5 +260,93 @@ struct DevinUsageParserTests {
         let emptyWatermark = try #require(try repository.watermark(for: activePath))
         #expect(emptyWatermark.lastEventId == nil)
         #expect(emptyWatermark.lastMtime < firstWatermark.lastMtime)
+    }
+
+    @Test
+    func nativeRequestsBackfillLegacyIndexAndAdvanceThroughWAL() async throws {
+        let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("devin-native-\(UUID().uuidString)", isDirectory: true)
+        let transcripts = directory.appendingPathComponent("transcripts", isDirectory: true)
+        try FileManager.default.createDirectory(at: transcripts, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let active = transcripts.appendingPathComponent("test-rose.json")
+        try Self.transcript.write(to: active, atomically: false, encoding: .utf8)
+        try Self.transcript.replacingOccurrences(of: "test-rose", with: "legacy-only")
+            .write(to: transcripts.appendingPathComponent("legacy-only.json"), atomically: false, encoding: .utf8)
+
+        let repository = try UsageRepository(databaseURL: directory.appendingPathComponent("index.sqlite"))
+        let engine = CheckpointEngine(
+            sources: [DevinUsageEventSource(rootPath: directory.path)],
+            store: UsageStore(repository: repository)
+        )
+        let first = await engine.run(trigger: "transcript-fallback")
+        #expect(first.state.eventCount == 4)
+
+        let databasePath = directory.appendingPathComponent("sessions.db").path
+        let native = try DatabaseQueue(path: databasePath)
+        try await native.writeWithoutTransaction { db in
+            try db.execute(sql: "PRAGMA journal_mode=WAL")
+            try db.execute(sql: """
+                CREATE TABLE sessions(id TEXT PRIMARY KEY, working_directory TEXT, model TEXT);
+                CREATE TABLE message_nodes(
+                    row_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, chat_message TEXT
+                );
+                INSERT INTO sessions VALUES ('test-rose', '/work/observ', 'fallback-model');
+                """)
+        }
+        let response = """
+            {"role":"assistant","metadata":{"request_id":"r1","generation_model":"test-model",
+            "started_generation_at":"2026-11-30T01:02:03.123456789Z","created_at":"2026-11-30T01:12:00Z",
+            "metrics":{"input_tokens":10,"context_input_tokens":100,
+            "cache_read_tokens":80,"cache_creation_tokens":10,"output_tokens":5}}}
+            """
+        try await native.write { db in
+            for _ in 0..<2 {
+                try db.execute(sql: "INSERT INTO message_nodes VALUES (NULL, 'test-rose', ?)", arguments: [response])
+            }
+        }
+
+        let upgrade = await engine.run(trigger: "native-backfill")
+        #expect(upgrade.failure == nil)
+        #expect(upgrade.checkpoint?.eventsAdded == 1)
+        #expect(upgrade.state.eventCount == 3)
+        let nativeEvents = try repository.allEvents().filter { $0.sessionId == "test-rose" }
+        let firstRequest = try #require(nativeEvents.first)
+        #expect(nativeEvents.count == 1)
+        #expect(firstRequest.sourcePath == databasePath)
+        #expect(firstRequest.projectName == "observ")
+        #expect(firstRequest.modelName == "test-model")
+        #expect(firstRequest.inputTokens == 10)
+        #expect(firstRequest.outputTokens == 5)
+        #expect(firstRequest.cacheReadTokens == 80)
+        #expect(firstRequest.cacheCreationTokens == 10)
+        #expect(firstRequest.timestamp.tokenBarMillisecondsSince1970
+            == ISO8601Fast.parseUTC("2026-11-30T01:02:03.123Z")?.tokenBarMillisecondsSince1970)
+        #expect(try repository.watermark(for: databasePath)?.lastByteOffset == 2)
+
+        // Rewriting an already-covered export must stay suppressed even
+        // when no new native rows arrive in this checkpoint.
+        try (Self.transcript + "\n").write(to: active, atomically: false, encoding: .utf8)
+        let rewritten = await engine.run(trigger: "transcript-rewritten")
+        #expect(rewritten.checkpoint?.eventsAdded == 0)
+        #expect(rewritten.state.eventCount == 3)
+
+        try await native.write { db in
+            try db.execute(sql: "INSERT INTO message_nodes VALUES (NULL, 'test-rose', ?)", arguments: [response])
+            let newResponse = response.replacingOccurrences(of: "\"r1\"", with: "\"r2\"")
+                .replacingOccurrences(of: "\"input_tokens\":10", with: "\"input_tokens\":null")
+            try db.execute(sql: "INSERT INTO message_nodes VALUES (NULL, 'test-rose', ?)", arguments: [newResponse])
+        }
+
+        let increment = await engine.run(trigger: "native-increment")
+        #expect(increment.checkpoint?.eventsAdded == 1)
+        #expect(increment.state.eventCount == 4)
+        #expect(try repository.watermark(for: databasePath)?.lastByteOffset == 4)
+        #expect(try repository.allEvents().filter { $0.sourcePath == databasePath }.map(\.inputTokens) == [10, 10])
+
+        let repeated = await engine.run(trigger: "unchanged")
+        #expect(repeated.checkpoint?.eventsAdded == 0)
+        #expect(repeated.state.eventCount == 4)
     }
 }

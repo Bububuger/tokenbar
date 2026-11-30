@@ -70,7 +70,7 @@ The newest local sources are (some sources also support environment-variable pat
 | Source | Default usage files |
 |---|---|
 | Grok CLI | `~/.grok/sessions/**/updates.jsonl` |
-| Devin | `~/.local/share/devin/cli/transcripts/*.json` |
+| Devin | `~/.local/share/devin/cli/sessions.db` and fallback `transcripts/*.json` |
 | oh-my-pi | `~/.omp/agent/sessions/**/*.jsonl` |
 | DeepSeek Harness | `~/.dsh/sessions/**/*.jsonl.zstd` |
 

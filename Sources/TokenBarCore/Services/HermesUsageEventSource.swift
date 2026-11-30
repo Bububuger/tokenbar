@@ -19,9 +19,16 @@ public struct HermesUsageEventSource: InspectableUsageEventSource, @unchecked Se
     ) async throws -> UsageSourceLoadResult {
         _ = referenceDate
         _ = calendar
+        let path = expandedPath
+        do {
+            _ = try fileManager.attributesOfItem(atPath: path)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            // Hermes is optional. A missing database contributes no usage.
+            return UsageSourceLoadResult(events: [], warnings: [])
+        }
         return try HermesUsageParser.parse(
-            databaseURL: URL(fileURLWithPath: expandedPath),
-            watermark: watermarks[expandedPath]
+            databaseURL: URL(fileURLWithPath: path),
+            watermark: watermarks[path]
         )
     }
 

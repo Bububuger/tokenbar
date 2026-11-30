@@ -442,6 +442,21 @@ struct Sprint9IncrementalTests {
     }
 
     @Test
+    func missingHermesDatabaseDoesNotFailCheckpoint() async throws {
+        let dbURL = temporaryDirectory().appendingPathComponent("uninstalled/state.db")
+        let source = HermesUsageEventSource(rootPath: dbURL.path)
+        let store = try UsageStore(databaseURL: temporaryDatabaseURL())
+        let engine = CheckpointEngine(sources: [source], store: store)
+
+        let result = await engine.run(trigger: "hermes")
+        #expect(result.failure == nil)
+        #expect(result.checkpoint?.eventsAdded == 0)
+        #expect(result.state.warnings.isEmpty)
+        #expect(try await store.watermarks().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: dbURL.path))
+    }
+
+    @Test
     func hermesSessionAggregateIncrementalDoesNotReemitRows() async throws {
         let dbURL = temporaryDatabaseURL()
         try seedHermes(dbURL: dbURL, sessions: [("s1", 1_770_000_000_000, 10)])

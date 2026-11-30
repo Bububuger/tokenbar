@@ -14,6 +14,23 @@ struct GenerationRateTests {
     }
 
     @Test
+    func openClawUsesAssistantStartAndEntryCompletionWithoutChangingUsage() {
+        let rows = [
+            #"{"type":"message","id":"complete","timestamp":"2026-05-18T11:59:03.000Z","message":{"role":"assistant","timestamp":1779105540000,"stopReason":"stop","usage":{"input":20,"output":300}}}"#,
+            #"{"type":"message","id":"aborted","timestamp":"2026-05-18T11:59:03.000Z","message":{"role":"assistant","timestamp":1779105540000,"stopReason":"aborted","usage":{"input":10,"output":10}}}"#,
+            #"{"type":"message","id":"incomplete","timestamp":"2026-05-18T11:59:03.000Z","message":{"role":"assistant","usage":{"input":5,"output":5}}}"#,
+        ]
+        let lines = rows.enumerated().map {
+            JSONLLineRecord(text: $0.element, lineNumber: $0.offset + 1, startOffset: 0, endOffset: 0)
+        }
+        let events = OpenClawUsageParser.parse(
+            lines: lines, fileURL: URL(fileURLWithPath: "/tmp/openclaw/session.jsonl")
+        ).events
+        #expect(events.map(\.outputTokens) == [300, 10, 5])
+        #expect(events.map(\.generationDurationMs) == [3_000, nil, nil])
+    }
+
+    @Test
     func singleSampleDividesOutputByDuration() {
         let events = [
             event(output: 300, startMs: ms(referenceDate, offset: -61_000), endMs: ms(referenceDate, offset: -58_000)),

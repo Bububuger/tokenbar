@@ -73,6 +73,31 @@ struct KimiUsageParserTests {
     }
 
     @Test
+    func pairsMeasuredTimingAcrossBothWireOrdersWithoutIncludingTools() {
+        let result = KimiUsageParser.parse(
+            lines: lines("""
+            {"type":"llm.request","time":1785200000000,"turnStep":"turn.1"}
+            {"type":"usage.record","id":"early","time":1785200003000,"usage":{"inputOther":20,"output":300}}
+            {"type":"context.append_loop_event","time":1785200045000,"event":{"type":"tool.result"}}
+            {"type":"context.append_loop_event","time":1785200045001,"event":{"type":"step.end","turnId":"turn","step":1,"finishReason":"tool_use","usage":{"inputOther":20,"output":300},"llmFirstTokenLatencyMs":1000,"llmStreamDurationMs":2000}}
+            {"type":"llm.request","time":1785200050000,"turnStep":"turn.2"}
+            {"type":"context.append_loop_event","time":1785200051000,"event":{"type":"step.end","turnId":"turn","step":2,"finishReason":"end_turn","usage":{"inputOther":22,"output":100},"llmFirstTokenLatencyMs":200,"llmStreamDurationMs":800}}
+            {"type":"usage.record","id":"late","time":1785200051001,"usage":{"inputOther":22,"output":100}}
+            {"type":"llm.request","time":1785200052000,"turnStep":"turn.3"}
+            {"type":"context.append_loop_event","time":1785200053000,"event":{"type":"step.end","turnId":"turn","step":3,"usage":{"inputOther":23,"output":10},"llmFirstTokenLatencyMs":200,"llmStreamDurationMs":800}}
+            {"type":"usage.record","id":"unmatched","time":1785200053001,"usage":{"inputOther":24,"output":10}}
+            """),
+            fileURL: URL(fileURLWithPath: "/tmp/kimi/wire.jsonl")
+        )
+        #expect(result.events.count == 3)
+        #expect(result.events.map(\.outputTokens) == [300, 100, 10])
+        #expect(result.events.map(\.generationDurationMs) == [3_000, 1_000, nil])
+        #expect(result.events.first?.generationEndMs == 1_785_200_003_000)
+        let rate = GenerationRate(events: result.events, asOf: Date(timeIntervalSince1970: 1_785_200_054))
+        #expect(rate.tokensPerSecond == 100)
+    }
+
+    @Test
     func skipsZeroAndEmptyLines() {
         let records = lines(#"{"role":"assistant","input_other":0,"output":0,"input_cache_read":0,"input_cache_creation":0}"#)
         let result = KimiUsageParser.parse(

@@ -323,6 +323,8 @@ struct DevinUsageParserTests {
         #expect(firstRequest.cacheCreationTokens == 10)
         #expect(firstRequest.timestamp.tokenBarMillisecondsSince1970
             == ISO8601Fast.parseUTC("2026-11-30T01:02:03.123Z")?.tokenBarMillisecondsSince1970)
+        #expect(firstRequest.generationStartMs == firstRequest.timestamp.tokenBarMillisecondsSince1970)
+        #expect(firstRequest.generationEndMs == ISO8601Fast.parseUTC("2026-11-30T01:12:00Z")?.tokenBarMillisecondsSince1970)
         #expect(try repository.watermark(for: databasePath)?.lastByteOffset == 2)
 
         // Rewriting an already-covered export must stay suppressed even

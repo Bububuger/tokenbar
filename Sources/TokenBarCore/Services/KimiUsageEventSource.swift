@@ -57,7 +57,8 @@ public struct KimiUsageEventSource: InspectableUsageEventSource, ResourceBudgete
             sourceName: sourceName,
             watermarks: watermarks,
             referenceDate: referenceDate,
-            resourceThrottle: resourceThrottle
+            resourceThrottle: resourceThrottle,
+            contextBytes: JSONLWatermarkLoader.generationTimingContextBytes
         ) { lines, fileURL in
             KimiUsageParser.parse(lines: lines, fileURL: fileURL)
         }

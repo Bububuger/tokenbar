@@ -1487,15 +1487,15 @@ public struct UsageRepository: Sendable {
             }
             // A context-line replay can re-emit an event with timing the
             // first parse could not pair; backfill once, never overwrite.
-            if event.generationStartMs != nil || event.generationEndMs != nil {
+            if let start = event.generationStartMs, let end = event.generationEndMs, end > start {
                 try db.execute(
                     sql: """
                     UPDATE usage_events
-                    SET generation_start_ms = COALESCE(generation_start_ms, ?),
-                        generation_end_ms   = COALESCE(generation_end_ms, ?)
-                    WHERE id = ?
+                    SET generation_start_ms = ?, generation_end_ms = ?
+                    WHERE id = ? AND agent = ? AND output_tokens = ?
+                      AND (generation_start_ms IS NULL OR generation_end_ms IS NULL)
                     """,
-                    arguments: [event.generationStartMs, event.generationEndMs, event.id]
+                    arguments: [start, end, event.id, event.agent.rawValue, event.outputTokens]
                 )
             }
         }

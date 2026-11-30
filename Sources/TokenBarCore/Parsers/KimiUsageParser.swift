@@ -14,6 +14,33 @@ import Foundation
 /// Implemented as a NATIVE parser (not declarative) so usage is attributed to
 /// `AgentKind.kimi` rather than the generic `.custom` agent — see CONTRACT.md§AgentKind.
 public enum KimiUsageParser {
+    private struct Tokens: Equatable {
+        let input: Int
+        let output: Int
+        let cacheRead: Int
+        let cacheCreation: Int
+
+        init(_ usage: [String: Any]) {
+            input = intValue(usage["inputOther"] ?? usage["input_other"])
+            output = intValue(usage["output"])
+            cacheRead = intValue(usage["inputCacheRead"] ?? usage["input_cache_read"])
+            cacheCreation = intValue(usage["inputCacheCreation"] ?? usage["input_cache_creation"])
+        }
+    }
+
+    private struct Timing {
+        let tokens: Tokens
+        let start: Int64
+        let end: Int64
+    }
+
+    private struct UsageRow {
+        let lineNumber: Int
+        let object: [String: Any]
+        let fields: [String: Any]
+        let tokens: Tokens
+    }
+
     public static func parse(
         lines: [JSONLLineRecord],
         fileURL: URL
@@ -22,6 +49,45 @@ public enum KimiUsageParser {
         var events: [UsageEvent] = []
         let sessionID = resolveSessionID(fileURL: fileURL)
         let stateProjectPath = resolveStateProjectPath(fileURL: fileURL)
+        var request: (step: String, startedAt: Int64)?
+        var pending: UsageRow?
+        var completed: Timing?
+
+        func emit(_ row: UsageRow, timing: Timing? = nil) {
+            let timing = timing.flatMap { $0.tokens == row.tokens ? $0 : nil }
+            let projectPath = stateProjectPath ?? (row.object["cwd"] as? String)
+            let recordID = (row.object["id"] as? String)
+                ?? (row.object["message_id"] as? String)
+                ?? "line-\(row.lineNumber)"
+            events.append(UsageEvent(
+                id: "\(sourcePath)#kimi#\(recordID)",
+                agent: .kimi,
+                projectPath: projectPath,
+                projectName: projectPath
+                    .map { URL(fileURLWithPath: $0).lastPathComponent }
+                    .flatMap { $0.isEmpty ? nil : $0 } ?? "kimi",
+                sessionId: sessionID,
+                timestamp: resolveTimestamp(row.object) ?? .distantPast,
+                inputTokens: max(row.tokens.input, 0),
+                outputTokens: max(row.tokens.output, 0),
+                cacheReadTokens: max(row.tokens.cacheRead, 0),
+                cacheCreationTokens: max(row.tokens.cacheCreation, 0),
+                reasoningTokens: nil,
+                modelName: (row.object["model"] as? String) ?? (row.fields["model"] as? String),
+                sourcePath: sourcePath,
+                parser: .kimi,
+                confidence: 1,
+                generationStartMs: timing?.start,
+                generationEndMs: timing?.end
+            ))
+        }
+
+        func resetRequest() {
+            if let pending { emit(pending) }
+            pending = nil
+            completed = nil
+            request = nil
+        }
 
         for line in lines {
             let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -31,15 +97,51 @@ public enum KimiUsageParser {
                 continue
             }
 
-            if object["type"] != nil {
-                // Ignore context.append_loop_event mirrors so usage is not
-                // counted twice. Missing usageScope follows replay's session default.
-                guard object["type"] as? String == "usage.record" else {
+            if let type = object["type"] {
+                switch type as? String {
+                case "llm.request":
+                    resetRequest()
+                    if let step = object["turnStep"] as? String,
+                       let start = (object["time"] as? NSNumber)?.int64Value, start > 0 {
+                        request = (step, start)
+                    }
+                    continue
+                case "turn.cancel", "turn.ended":
+                    resetRequest()
+                    continue
+                case "context.append_loop_event":
+                    if let event = object["event"] as? [String: Any] {
+                        switch event["type"] as? String {
+                        case "step.begin":
+                            resetRequest()
+                        case "step.end":
+                            let timing = request.flatMap {
+                                stepTiming(event, expectedStep: $0.step, start: $0.startedAt, entry: object)
+                            }
+                            request = nil
+                            if let pending {
+                                emit(pending, timing: timing)
+                                completed = nil
+                            } else {
+                                completed = timing
+                            }
+                            pending = nil
+                        default:
+                            break
+                        }
+                    }
+                    continue
+                case "usage.record":
+                    break
+                default:
                     continue
                 }
+                // Only usage.record is a token event. step.end mirrors its
+                // counts and serves only to associate explicit timing.
                 if let rawScope = object["usageScope"] {
                     guard let scope = rawScope as? String,
                           scope == "turn" || scope == "session" else {
+                        resetRequest()
                         continue
                     }
                 }
@@ -47,46 +149,48 @@ public enum KimiUsageParser {
 
             // Current usage is nested and camelCase; legacy usage may be
             // flat or nested and snake_case.
-            let usage = (object["usage"] as? [String: Any]) ?? object
+            let fields = (object["usage"] as? [String: Any]) ?? object
+            let tokens = Tokens(fields)
+            guard tokens.input + tokens.output + tokens.cacheRead + tokens.cacheCreation > 0 else { continue }
 
-            let input = intValue(usage["inputOther"] ?? usage["input_other"])
-            let output = intValue(usage["output"])
-            let cacheRead = intValue(usage["inputCacheRead"] ?? usage["input_cache_read"])
-            let cacheCreation = intValue(usage["inputCacheCreation"] ?? usage["input_cache_creation"])
-            guard input + output + cacheRead + cacheCreation > 0 else { continue }
-
-            let model = (object["model"] as? String) ?? (usage["model"] as? String)
-            let timestamp = resolveTimestamp(object) ?? .distantPast
-            let projectPath = stateProjectPath ?? (object["cwd"] as? String)
-            let recordID = (object["id"] as? String)
-                ?? (object["message_id"] as? String)
-                ?? "line-\(line.lineNumber)"
-
-            events.append(
-                UsageEvent(
-                    id: "\(sourcePath)#kimi#\(recordID)",
-                    agent: .kimi,
-                    projectPath: projectPath,
-                    projectName: projectPath
-                        .map { URL(fileURLWithPath: $0).lastPathComponent }
-                        .flatMap { $0.isEmpty ? nil : $0 }
-                        ?? "kimi",
-                    sessionId: sessionID,
-                    timestamp: timestamp,
-                    inputTokens: max(input, 0),
-                    outputTokens: max(output, 0),
-                    cacheReadTokens: max(cacheRead, 0),
-                    cacheCreationTokens: max(cacheCreation, 0),
-                    reasoningTokens: nil,
-                    modelName: model,
-                    sourcePath: sourcePath,
-                    parser: .kimi,
-                    confidence: 1.0
-                )
-            )
+            let row = UsageRow(lineNumber: line.lineNumber, object: object, fields: fields, tokens: tokens)
+            if let pending { emit(pending) }
+            pending = nil
+            if let completed {
+                emit(row, timing: completed)
+            } else if request != nil {
+                pending = row
+            } else {
+                emit(row)
+            }
+            completed = nil
         }
 
+        if let pending { emit(pending) }
         return ParseResult(events: events, warnings: [])
+    }
+
+    private static func stepTiming(
+        _ event: [String: Any],
+        expectedStep: String,
+        start: Int64,
+        entry: [String: Any]
+    ) -> Timing? {
+        let finish = event["finishReason"] as? String
+        guard finish != "error", finish != "aborted", finish != "abort",
+              let turn = event["turnId"] as? String, let step = event["step"] as? Int,
+              expectedStep == "\(turn).\(step)",
+              let usage = event["usage"] as? [String: Any],
+              let first = (event["llmFirstTokenLatencyMs"] as? NSNumber)?.int64Value, first >= 0,
+              let stream = (event["llmStreamDurationMs"] as? NSNumber)?.int64Value, stream >= 0,
+              let stepEnd = (entry["time"] as? NSNumber)?.int64Value, stepEnd > 0
+        else { return nil }
+        let (duration, durationOverflow) = first.addingReportingOverflow(stream)
+        let (end, endOverflow) = start.addingReportingOverflow(duration)
+        // Step completion can follow tool execution. Anchor the measured
+        // TTFT + stream duration at llm.request, outside the tool interval.
+        guard !durationOverflow, !endOverflow, duration > 0, end - stepEnd <= 1_000 else { return nil }
+        return Timing(tokens: Tokens(usage), start: start, end: end)
     }
 
     /// Current files live below `<sessionId>/agents/<agentId>/wire.jsonl`.

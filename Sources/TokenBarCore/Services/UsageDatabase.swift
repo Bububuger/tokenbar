@@ -436,6 +436,11 @@ public final class UsageDatabase: @unchecked Sendable {
                 arguments: [AgentKind.devin.rawValue]
             )
         }
+        migrator.registerMigration("v23_backfill_generation_timing") { db in
+            // Re-read supported sources to fill timing on existing events.
+            // The event IDs and historical token counts remain in place.
+            try db.execute(sql: "DELETE FROM source_watermarks WHERE agent IN ('devin', 'kimi', 'openclaw')")
+        }
         return migrator
     }
 }

@@ -68,8 +68,14 @@ enum DevinNativeUsageReader {
             while let row = try rows.next() {
                 let metadataJSON: String = row["metadata"]
                 guard let metadata = try? decoder.decode(MessageMetadata.self, from: Data(metadataJSON.utf8)),
-                      let requestID = metadata.requestId, !requestID.isEmpty,
-                      let timestamp = parseDate(metadata.startedGenerationAt) ?? parseDate(metadata.createdAt)
+                      let requestID = metadata.requestId, !requestID.isEmpty
+                else {
+                    incompleteRequests += 1
+                    continue
+                }
+                let startedAt = parseDate(metadata.startedGenerationAt)
+                let completedAt = parseDate(metadata.createdAt)
+                guard let timestamp = startedAt ?? completedAt
                 else {
                     incompleteRequests += 1
                     continue
@@ -87,6 +93,9 @@ enum DevinNativeUsageReader {
                 let cwd: String? = row["working_directory"]
                 let project = cwd.flatMap { $0.isEmpty ? nil : $0 }
                 let defaultModel: String? = row["model"]
+                let start = startedAt?.tokenBarMillisecondsSince1970
+                let end = completedAt?.tokenBarMillisecondsSince1970
+                let timed = start.flatMap { start in end.map { $0 > start } } ?? false
                 byID[id] = UsageEvent(
                     id: id,
                     agent: .devin,
@@ -103,7 +112,9 @@ enum DevinNativeUsageReader {
                     actualCostUSD: nil,
                     sourcePath: path,
                     parser: .devin,
-                    confidence: 1
+                    confidence: 1,
+                    generationStartMs: timed ? start : nil,
+                    generationEndMs: timed ? end : nil
                 )
             }
             return Snapshot(

@@ -80,6 +80,15 @@ public enum OpenClawUsageParser {
                 URL(fileURLWithPath: $0).lastPathComponent
             } ?? "openclaw"
             let model = messageDict["model"] as? String
+            // Sessions persist the provider's assistant message at message_end.
+            // Like Pi, its inner timestamp is the request start and the outer
+            // entry timestamp is the persistence time of the completed message.
+            let start = (messageDict["timestamp"] as? NSNumber)?.int64Value
+            let end = parseEntryTimestamp(object["timestamp"])?.tokenBarMillisecondsSince1970
+            let stopReason = messageDict["stopReason"] as? String
+            let timed = messageDict["role"] as? String == "assistant"
+                && stopReason != "aborted" && stopReason != "error"
+                && (start.flatMap { start in end.map { start > 0 && $0 > start } } ?? false)
 
             events.append(UsageEvent(
                 id: "\(sourcePath)#\(messageID)",
@@ -96,7 +105,9 @@ public enum OpenClawUsageParser {
                 modelName: model,
                 sourcePath: sourcePath,
                 parser: .openclaw,
-                confidence: 1.0
+                confidence: 1.0,
+                generationStartMs: timed ? start : nil,
+                generationEndMs: timed ? end : nil
             ))
         }
 
@@ -113,7 +124,11 @@ public enum OpenClawUsageParser {
         if let n = messageDict["timestamp"] as? NSNumber {
             return Date(timeIntervalSince1970: n.doubleValue / 1000.0)
         }
-        if let outerIso = outer["timestamp"] as? String {
+        return parseEntryTimestamp(outer["timestamp"])
+    }
+
+    private static func parseEntryTimestamp(_ raw: Any?) -> Date? {
+        if let outerIso = raw as? String {
             return ISO8601Fast.parseUTC(outerIso) ?? iso8601WithFractional.date(from: outerIso) ?? iso8601NoFractional.date(from: outerIso)
         }
         return nil

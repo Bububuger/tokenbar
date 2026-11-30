@@ -426,6 +426,9 @@ public struct UsageRepository: Sendable {
 
     public func resetIndexForFullReparse() throws {
         try database.queue.write { db in
+            // Prompts reference events. Clear them first so removing each
+            // event does not scan the old prompt index for child records.
+            try db.execute(sql: "DELETE FROM prompts")
             // Cursor account history is a complete remote snapshot, not a
             // locally reparsable source. Keep it while rebuilding local logs;
             // the next Cursor refresh will reconcile its rolling window.
@@ -433,7 +436,6 @@ public struct UsageRepository: Sendable {
                 sql: "DELETE FROM usage_events WHERE source_path != ?",
                 arguments: [Self.cursorRemoteSourcePath]
             )
-            try db.execute(sql: "DELETE FROM prompts")
             try db.execute(sql: "DELETE FROM source_watermarks")
             try db.execute(sql: "DELETE FROM source_warnings")
             try db.execute(sql: "DELETE FROM checkpoints")

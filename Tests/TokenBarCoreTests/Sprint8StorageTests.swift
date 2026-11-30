@@ -530,7 +530,12 @@ struct Sprint8StorageTests {
                 dbEvent(id: "old-event", agent: .codex, projectName: "tokenbar", sessionId: "old", timestamp: referenceDate, inputTokens: 10, outputTokens: 2, cacheTokens: 1),
             ],
             prompts: [
-                prompt(id: "old-prompt", timestamp: referenceDate),
+                PromptRecord(
+                    id: "old-prompt", eventId: "old-event", agent: .codex,
+                    projectName: "tokenbar", sessionId: "old", timestamp: referenceDate,
+                    content: "reparse this prompt", contentHash: "old-prompt-hash",
+                    sourcePath: "/tmp/source.jsonl"
+                ),
             ],
             nextWatermarks: [watermark],
             warnings: [warning],

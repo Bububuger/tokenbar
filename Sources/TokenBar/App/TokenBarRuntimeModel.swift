@@ -1212,6 +1212,7 @@ final class TokenBarRuntimeModel: ObservableObject {
                     events: result.events,
                     prompts: result.prompts,
                     nextWatermarks: result.nextWatermarks,
+                    eventReplacementPaths: result.eventReplacementPaths,
                     warnings: result.warnings,
                     referenceDate: referenceDate,
                     calendar: calendar,

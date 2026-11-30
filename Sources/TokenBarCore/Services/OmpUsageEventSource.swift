@@ -40,6 +40,10 @@ public struct OmpUsageEventSource: InspectableUsageEventSource, ResourceBudgeted
             rootDirectory: rootPath,
             fileManager: fileManager
         )
+        let sessionRootPath = URL(fileURLWithPath: CodexDataSource.expandHome(in: rootPath))
+            .appendingPathComponent("sessions", isDirectory: true)
+            .resolvingSymlinksInPath().path
+        let discoveredPaths = Set(files.map(\.path))
         return try await JSONLWatermarkLoader.load(
             files: files,
             agent: agent,
@@ -49,7 +53,19 @@ public struct OmpUsageEventSource: InspectableUsageEventSource, ResourceBudgeted
             resourceThrottle: resourceThrottle,
             contextBytes: JSONLWatermarkLoader.generationTimingContextBytes
         ) { lines, fileURL in
-            let context = PiUsageParser.sessionContext(fileURL: fileURL)
+            var context = PiUsageParser.sessionContext(fileURL: fileURL)
+            let folder = fileURL.deletingLastPathComponent()
+            let folderParentPath = folder.deletingLastPathComponent().resolvingSymlinksInPath().path
+            if folderParentPath != sessionRootPath {
+                // Some subagents write only messages. A repeated name such as
+                // advisor.jsonl is unique only within the parent session.
+                context.sessionID = context.sessionID
+                    ?? fileURL.deletingPathExtension().pathComponents.suffix(3).joined(separator: "/")
+                let parent = URL(fileURLWithPath: folder.path + ".jsonl")
+                if context.projectPath == nil, discoveredPaths.contains(parent.path) {
+                    context.projectPath = PiUsageParser.sessionContext(fileURL: parent).projectPath
+                }
+            }
             return PiUsageParser.parse(
                 lines: lines,
                 fileURL: fileURL,

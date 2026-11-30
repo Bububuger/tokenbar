@@ -99,6 +99,35 @@ struct OmpUsageParserTests {
     }
 
     @Test
+    func indexesHeaderlessSubagentsUnderTheirOwnSessionsAndParentProjects() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("omp-subagents-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessions = root.appendingPathComponent("sessions")
+        for project in ["alpha", "beta"] {
+            let cwdDirectory = sessions.appendingPathComponent(project)
+            let sessionDirectory = cwdDirectory.appendingPathComponent("main")
+            try FileManager.default.createDirectory(at: sessionDirectory, withIntermediateDirectories: true)
+            try """
+            {"type":"session","version":3,"id":"main-\(project)","cwd":"/work/\(project)"}
+
+            """.write(to: cwdDirectory.appendingPathComponent("main.jsonl"), atomically: true, encoding: .utf8)
+            try """
+            {"type":"message","id":"turn","timestamp":"2026-10-01T07:16:48Z","message":{"role":"assistant","usage":{"input":10,"output":5}}}
+
+            """.write(to: sessionDirectory.appendingPathComponent("advisor.jsonl"), atomically: true, encoding: .utf8)
+        }
+
+        let result = try await OmpUsageEventSource(rootPath: root.path).loadEvents(
+            referenceDate: Date(),
+            calendar: Calendar(identifier: .gregorian)
+        )
+        #expect(result.events.map(\.sessionId) == ["alpha/main/advisor", "beta/main/advisor"])
+        #expect(result.events.map(\.projectPath) == ["/work/alpha", "/work/beta"])
+        #expect(result.events.map { $0.inputTokens + $0.outputTokens } == [15, 15])
+    }
+
+    @Test
     func ompDialectDoesNotReadPiReasoningKey() throws {
         // A pi-shaped line (reasoning, no reasoningTokens) parsed as omp must
         // report zero reasoning rather than borrowing the pi field.

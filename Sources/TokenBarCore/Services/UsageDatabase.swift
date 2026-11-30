@@ -428,6 +428,14 @@ public final class UsageDatabase: @unchecked Sendable {
                 try db.execute(sql: "ALTER TABLE usage_events ADD COLUMN generation_end_ms INTEGER;")
             }
         }
+        migrator.registerMigration("v22_replay_devin_transcripts") { db in
+            // Replay files still on disk through authoritative path replacement.
+            // Devin rotates transcripts, so keep events for paths that are gone.
+            try db.execute(
+                sql: "DELETE FROM source_watermarks WHERE agent = ?",
+                arguments: [AgentKind.devin.rawValue]
+            )
+        }
         return migrator
     }
 }

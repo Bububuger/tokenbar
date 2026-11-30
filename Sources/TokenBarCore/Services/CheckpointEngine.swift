@@ -193,6 +193,7 @@ public actor CheckpointEngine {
         var allEvents: [UsageEvent] = []
         var allPrompts: [PromptRecord] = []
         var allNextWatermarks: [SourceWatermark] = []
+        var allEventReplacementPaths: [AgentKind: Set<String>] = [:]
         var allWarnings: [UsageSourceWarning] = []
         var failures: [IndexRebuildFailure] = []
 
@@ -201,6 +202,7 @@ public actor CheckpointEngine {
                 allEvents.append(contentsOf: result.events)
                 allPrompts.append(contentsOf: result.prompts)
                 allNextWatermarks.append(contentsOf: result.nextWatermarks)
+                allEventReplacementPaths.merge(result.eventReplacementPaths) { $0.union($1) }
                 allWarnings.append(contentsOf: result.warnings)
             } else if let message = outcome.failureMessage {
                 failures.append(
@@ -239,6 +241,7 @@ public actor CheckpointEngine {
             events: allEvents,
             prompts: allPrompts,
             nextWatermarks: allNextWatermarks,
+            eventReplacementPaths: allEventReplacementPaths,
             warnings: allWarnings,
             referenceDate: referenceDate,
             calendar: calendar,

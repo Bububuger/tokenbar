@@ -62,6 +62,19 @@ struct AntigravityUsageParserTests {
         #expect(result.warnings.isEmpty)
     }
 
+    @Test
+    func usesConversationDirectoryForSystemGeneratedTranscript() throws {
+        let file = URL(fileURLWithPath: "/brain/\(Self.sessionUUID)/.system_generated/logs/transcript.jsonl")
+        let result = AntigravityUsageParser.parse(
+            lines: lines(#"{"input_tokens":10,"created_at":"2026-11-23T01:02:03Z"}"#),
+            fileURL: file
+        )
+
+        let event = try #require(result.events.first)
+        #expect(event.sessionId == Self.sessionUUID)
+        #expect(event.id == "\(file.path)#antigravity#line-1")
+    }
+
     /// Real agy/antigravity-cli lines carry `created_at` instead of
     /// `timestamp`; both spellings must produce a real event date.
     /// A valid `timestamp` always wins over `created_at` regardless of type.

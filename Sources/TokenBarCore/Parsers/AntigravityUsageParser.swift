@@ -72,8 +72,17 @@ public enum AntigravityUsageParser {
     }
 
     private static func resolveSessionID(fileURL: URL) -> String {
-        let parent = fileURL.deletingLastPathComponent().lastPathComponent
-        return parent.isEmpty ? fileURL.deletingPathExtension().lastPathComponent : parent
+        let parent = fileURL.deletingLastPathComponent()
+        let generated = parent.deletingLastPathComponent()
+        if fileURL.lastPathComponent.lowercased() == "transcript.jsonl",
+           parent.lastPathComponent == "logs",
+           generated.lastPathComponent == ".system_generated" {
+            let conversation = generated.deletingLastPathComponent().lastPathComponent
+            if !conversation.isEmpty { return conversation }
+        }
+        return parent.lastPathComponent.isEmpty
+            ? fileURL.deletingPathExtension().lastPathComponent
+            : parent.lastPathComponent
     }
 
     private static func intValue(_ object: [String: Any], _ keys: String...) -> Int {

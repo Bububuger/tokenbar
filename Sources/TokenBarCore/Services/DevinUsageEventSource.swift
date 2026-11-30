@@ -63,6 +63,7 @@ public struct DevinUsageEventSource: InspectableUsageEventSource, ResourceBudget
 
         var events: [UsageEvent] = []
         var nextWatermarks: [SourceWatermark] = []
+        var replacementPaths: Set<String> = []
         var warnings: [UsageSourceWarning] = []
 
         if let readError = projectIndex.readError {
@@ -96,17 +97,6 @@ public struct DevinUsageEventSource: InspectableUsageEventSource, ResourceBudget
             }
 
             if shouldSkipFile(fingerprint: fingerprint, watermark: priorWatermark) {
-                nextWatermarks.append(
-                    SourceWatermark(
-                        sourcePath: sourcePath,
-                        agent: .devin,
-                        lastMtime: fingerprint.mtime,
-                        lastByteOffset: 0,
-                        lastEventId: priorWatermark?.lastEventId,
-                        lastInode: fingerprint.inode,
-                        updatedAt: referenceDate
-                    )
-                )
                 continue
             }
 
@@ -125,12 +115,11 @@ public struct DevinUsageEventSource: InspectableUsageEventSource, ResourceBudget
                 continue
             }
 
-            let parseResult = DevinUsageParser.parse(
+            let (parseResult, isAuthoritative) = DevinUsageParser.parseTranscript(
                 data: data,
                 fileURL: file,
                 projects: projectIndex.index.sessionToPath
             )
-            events.append(contentsOf: parseResult.events)
             warnings.append(contentsOf: parseResult.warnings.map { w in
                 UsageSourceWarning(
                     sourceName: sourceName,
@@ -139,14 +128,17 @@ public struct DevinUsageEventSource: InspectableUsageEventSource, ResourceBudget
                     message: w.message
                 )
             })
+            guard isAuthoritative else { continue }
 
+            events.append(contentsOf: parseResult.events)
+            replacementPaths.insert(sourcePath)
             nextWatermarks.append(
                 SourceWatermark(
                     sourcePath: sourcePath,
                     agent: .devin,
                     lastMtime: fingerprint.mtime,
-                    lastByteOffset: 0,
-                    lastEventId: parseResult.events.last?.id ?? priorWatermark?.lastEventId,
+                    lastByteOffset: fingerprint.size,
+                    lastEventId: parseResult.events.last?.id,
                     lastInode: fingerprint.inode,
                     updatedAt: referenceDate
                 )
@@ -161,6 +153,7 @@ public struct DevinUsageEventSource: InspectableUsageEventSource, ResourceBudget
             events: events,
             prompts: [],
             nextWatermarks: nextWatermarks,
+            eventReplacementPaths: [.devin: replacementPaths],
             warnings: warnings
         )
     }
@@ -188,9 +181,10 @@ public struct DevinUsageEventSource: InspectableUsageEventSource, ResourceBudget
     }
 
     private func shouldSkipFile(fingerprint: FileFingerprint, watermark: SourceWatermark?) -> Bool {
-        guard let watermark else { return false }
-        guard fingerprint.mtime <= watermark.lastMtime else { return false }
-        guard let lastInode = watermark.lastInode else { return true }
-        return fingerprint.inode == lastInode
+        guard let watermark,
+              fingerprint.inode == watermark.lastInode,
+              fingerprint.size == watermark.lastByteOffset else { return false }
+        return fingerprint.mtime == watermark.lastMtime
+            || fingerprint.mtime.tokenBarMillisecondsSince1970Floor == watermark.lastMtime.tokenBarMillisecondsSince1970
     }
 }

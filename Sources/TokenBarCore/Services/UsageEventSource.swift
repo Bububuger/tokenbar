@@ -34,17 +34,21 @@ public struct UsageSourceLoadResult: Sendable, Hashable {
     public let events: [UsageEvent]
     public let prompts: [PromptRecord]
     public let nextWatermarks: [SourceWatermark]
+    /// Paths read in full whose current events replace the indexed set, including empty sets.
+    public let eventReplacementPaths: [AgentKind: Set<String>]
     public let warnings: [UsageSourceWarning]
 
     public init(
         events: [UsageEvent],
         prompts: [PromptRecord] = [],
         nextWatermarks: [SourceWatermark] = [],
+        eventReplacementPaths: [AgentKind: Set<String>] = [:],
         warnings: [UsageSourceWarning]
     ) {
         self.events = events
         self.prompts = prompts
         self.nextWatermarks = nextWatermarks
+        self.eventReplacementPaths = eventReplacementPaths
         self.warnings = warnings
     }
 }

@@ -179,6 +179,7 @@ public actor UsageStore {
         events: [UsageEvent],
         prompts: [PromptRecord],
         nextWatermarks: [SourceWatermark] = [],
+        eventReplacementPaths: [AgentKind: Set<String>] = [:],
         warnings newWarnings: [UsageSourceWarning],
         referenceDate: Date,
         calendar: Calendar,
@@ -196,6 +197,7 @@ public actor UsageStore {
             events: events,
             prompts: prompts,
             nextWatermarks: nextWatermarks,
+            eventReplacementPaths: eventReplacementPaths,
             warnings: visibleWarnings,
             error: newLastRebuildError
         )

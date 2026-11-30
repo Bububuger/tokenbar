@@ -196,6 +196,7 @@ struct DevinUsageParserTests {
             events: second.events,
             prompts: [],
             nextWatermarks: [],
+            eventReplacementPaths: [.devin: [path]],
             warnings: [],
             error: nil
         )
@@ -208,5 +209,55 @@ struct DevinUsageParserTests {
         #expect(stored.map(\.outputTokens) == [2, 3])
         #expect(stored.map(\.sessionId) == ["sess-b", "sess-b"])
         #expect(try repository.allEvents().filter { $0.sourcePath == "/tmp/other.json" }.map(\.id) == ["/tmp/other.json#devin#9"])
+    }
+
+    @Test
+    func reindexingKeepsRowsOnInvalidTranscriptAndClearsThemOnValidEmptyTranscript() async throws {
+        let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("devin-checkpoint-\(UUID().uuidString)", isDirectory: true)
+        let transcripts = directory.appendingPathComponent("transcripts", isDirectory: true)
+        try FileManager.default.createDirectory(at: transcripts, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let transcript = transcripts.appendingPathComponent("active.json")
+        let rotated = transcripts.appendingPathComponent("rotated.json")
+        let repository = try UsageRepository(databaseURL: directory.appendingPathComponent("tokenbar.sqlite"))
+        let engine = CheckpointEngine(
+            sources: [DevinUsageEventSource(rootPath: directory.path)],
+            store: UsageStore(repository: repository)
+        )
+
+        try Self.transcript.write(to: transcript, atomically: false, encoding: .utf8)
+        try Self.transcript.write(to: rotated, atomically: false, encoding: .utf8)
+        let first = await engine.run(trigger: "first")
+        #expect(first.state.eventCount == 4)
+        let firstEvents = try repository.allEvents()
+        let activeEvent = try #require(firstEvents.first { $0.sourcePath.hasSuffix("/active.json") })
+        let activePath = activeEvent.sourcePath
+        let firstWatermark = try #require(try repository.watermark(for: activePath))
+
+        let unchanged = await engine.run(trigger: "unchanged")
+        #expect(unchanged.checkpoint?.eventsAdded == 0)
+        #expect(try repository.watermark(for: activePath) == firstWatermark)
+
+        try FileManager.default.removeItem(at: rotated)
+        try "{".write(to: transcript, atomically: false, encoding: .utf8)
+        let malformed = await engine.run(trigger: "malformed")
+        #expect(malformed.state.eventCount == 4)
+        #expect(try repository.watermark(for: activePath) == firstWatermark)
+
+        try """
+        {"schema_version":"ATIF-v1.7","session_id":"new-session","steps":[]}
+        """.write(to: transcript, atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.modificationDate: firstWatermark.lastMtime.addingTimeInterval(-60)],
+            ofItemAtPath: transcript.path
+        )
+        let empty = await engine.run(trigger: "empty")
+        #expect(empty.state.eventCount == 2)
+        #expect(try repository.allEvents().allSatisfy { $0.sourcePath.hasSuffix("/rotated.json") })
+        let emptyWatermark = try #require(try repository.watermark(for: activePath))
+        #expect(emptyWatermark.lastEventId == nil)
+        #expect(emptyWatermark.lastMtime < firstWatermark.lastMtime)
     }
 }

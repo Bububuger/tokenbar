@@ -22,39 +22,33 @@ public enum DevinUsageParser {
         fileURL: URL,
         projects: [String: String] = [:]
     ) -> ParseResult {
+        parseTranscript(data: data, fileURL: fileURL, projects: projects).result
+    }
+
+    static func parseTranscript(
+        data: Data,
+        fileURL: URL,
+        projects: [String: String]
+    ) -> (result: ParseResult, isAuthoritative: Bool) {
         let sourcePath = fileURL.path
         var warnings: [ParseWarning] = []
 
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            return ParseResult(
-                events: [],
-                prompts: [],
-                warnings: [
-                    ParseWarning(sourcePath: sourcePath, lineNumber: 0, message: "devin transcript malformed JSON")
-                ]
-            )
+            return (invalidTranscript(at: sourcePath, message: "devin transcript malformed JSON"), false)
         }
 
         guard let schemaVersion = object["schema_version"] as? String,
               schemaVersion.hasPrefix("ATIF-v1") else {
             let version = (object["schema_version"] as? String) ?? "missing"
-            return ParseResult(
-                events: [],
-                prompts: [],
-                warnings: [
-                    ParseWarning(
-                        sourcePath: sourcePath,
-                        lineNumber: 0,
-                        message: "devin transcript schema not supported: \(version)"
-                    )
-                ]
-            )
+            return (invalidTranscript(at: sourcePath, message: "devin transcript schema not supported: \(version)"), false)
+        }
+        guard let steps = object["steps"] as? [[String: Any]] else {
+            return (invalidTranscript(at: sourcePath, message: "devin transcript missing or invalid steps"), false)
         }
 
         let sessionID = (object["session_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             ?? fileURL.deletingPathExtension().lastPathComponent
         let agentModel = ((object["agent"] as? [String: Any])?["model_name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        let steps = (object["steps"] as? [[String: Any]]) ?? []
 
         let projectPath = projects[sessionID]
         let projectName = projectPath.flatMap { path in
@@ -143,7 +137,11 @@ public enum DevinUsageParser {
             }
         }
 
-        return ParseResult(events: events, prompts: [], warnings: warnings)
+        return (ParseResult(events: events, warnings: warnings), true)
+    }
+
+    private static func invalidTranscript(at sourcePath: String, message: String) -> ParseResult {
+        ParseResult(events: [], warnings: [ParseWarning(sourcePath: sourcePath, lineNumber: 0, message: message)])
     }
 
     private static func stepIdentifier(_ raw: Any?) -> String? {

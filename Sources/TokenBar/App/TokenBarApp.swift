@@ -87,6 +87,7 @@ private extension View {
 private struct TokenBarStatusItem: View {
     @Environment(\.openWindow) private var openWindowAction
     @State private var didHandleLaunchOpen = false
+    @State private var mirrorSampleTime = Date()
     @AppStorage("tokenbar.menuBarMirrorMode") private var mirrorModeRaw = MenuBarMirrorMode.burnRate.rawValue
     @AppStorage("tokenbar.menuBarPaused") private var isPaused = false
     @AppStorage("tokenbar.pricingOverrides") private var pricingOverridesJSON = "{}"
@@ -136,21 +137,30 @@ private struct TokenBarStatusItem: View {
             // budget (~14 mono chars), collapse to glyph-only rather than let
             // macOS truncate mid-number. Glyph remains so users still see
             // status colour.
-            // 30s tick so the burn rate decays as events age out. Refreshes
-            // can be 30 min apart or manual-only.
-            TimelineView(.periodic(from: .now, by: 30)) { _ in
-                if mirrorMode != .off, displayedMirror.count <= 14 {
-                    // CL-P1-033: design canvas spec is 12.5pt mono (not 11pt).
-                    Text(displayedMirror)
-                        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                }
+            if mirrorMode != .off, displayedMirror.count <= 14 {
+                // CL-P1-033: design canvas spec is 12.5pt mono (not 11pt).
+                Text(displayedMirror)
+                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .lineLimit(1)
             }
         }
         .padding(.horizontal, mirrorMode == .off ? 1 : 3)
         .task {
             await openMainWindowForLocalVerificationIfNeeded()
+        }
+        .task(id: mirrorMode) {
+            // Keep the native menu bar label simple. Its rate values still
+            // decay every 30s between data refreshes.
+            guard mirrorMode == .burnRate || mirrorMode == .outputSpeed else { return }
+            while !Task.isCancelled {
+                mirrorSampleTime = Date()
+                do {
+                    try await Task.sleep(for: .seconds(30))
+                } catch {
+                    return
+                }
+            }
         }
         .onAppear { syncFrozenMirror() }
         .onChange(of: isPaused) { _, paused in
@@ -187,10 +197,11 @@ private struct TokenBarStatusItem: View {
     }
 
     private var liveMirror: String {
-        tokenbarMirrorValue(
+        let referenceDate = max(mirrorSampleTime, runtimeModel.diagnostics.lastIndexedAt ?? .distantPast)
+        return tokenbarMirrorValue(
             mode: mirrorMode,
-            burnRateTokensPerMinute: runtimeModel.burnRate.tokensPerMinute,
-            generationRateTokensPerSecond: runtimeModel.generationRate.tokensPerSecond,
+            burnRateTokensPerMinute: runtimeModel.burnRate(asOf: referenceDate).tokensPerMinute,
+            generationRateTokensPerSecond: runtimeModel.generationRate(asOf: referenceDate).tokensPerSecond,
             todayTokens: runtimeModel.snapshot.today.totalTokens,
             todayCost: runtimeModel.popoverSnapshot.todayCost,
             todaySessions: runtimeModel.popoverSnapshot.todaySessionCount

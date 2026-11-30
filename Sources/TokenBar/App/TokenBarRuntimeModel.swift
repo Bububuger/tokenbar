@@ -205,10 +205,13 @@ final class TokenBarRuntimeModel: ObservableObject {
         indexingState.isVisible || isInitialMeasurement
     }
 
-    /// Trailing-window token burn for the menu bar mirror. Derived on demand —
-    /// the TimelineView tick, not a publication, decides when it re-evaluates.
+    /// Trailing-window token burn for the menu bar mirror.
     var burnRate: BurnRate {
-        BurnRate(events: events, asOf: Date())
+        burnRate(asOf: Date())
+    }
+
+    func burnRate(asOf referenceDate: Date) -> BurnRate {
+        BurnRate(events: events, asOf: referenceDate)
     }
 
     /// Per-response generation speed for the menu bar mirror's output-speed
@@ -216,7 +219,11 @@ final class TokenBarRuntimeModel: ObservableObject {
     /// recorded explicit generation timing contribute — untimed sources leave
     /// it nil and the mirror shows "—".
     var generationRate: GenerationRate {
-        GenerationRate(events: events, asOf: Date())
+        generationRate(asOf: Date())
+    }
+
+    func generationRate(asOf referenceDate: Date) -> GenerationRate {
+        GenerationRate(events: events, asOf: referenceDate)
     }
 
     @Published private(set) var archivedProjectNames: Set<String>

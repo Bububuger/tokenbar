@@ -25,6 +25,7 @@ public final class RecursiveFSEventsWatcher: FileWatcher, @unchecked Sendable {
     private let lock = NSLock()
     private var stream: FSEventStreamRef?
     private var pendingTask: Task<Void, Never>?
+    private var debounceArmed = false
     private var missingRootTask: Task<Void, Never>?
     private var watchedRoots: Set<String> = []
     private var rootModificationDates: [String: Date] = [:]
@@ -206,14 +207,35 @@ public final class RecursiveFSEventsWatcher: FileWatcher, @unchecked Sendable {
         scheduleDebouncedChange()
     }
 
+    /// Non-restarting debounce: the first event arms a `debounceNanoseconds`
+    /// timer that fires regardless of intervening events. The previous
+    /// cancel-and-rearm behavior starved `onChange` forever whenever any
+    /// watched root saw sustained sub-debounce write cadence (e.g. an IDE
+    /// flushing cache/log files every second), silently freezing all
+    /// event-driven refreshes.
     private func scheduleDebouncedChange() {
         lock.lock()
-        pendingTask?.cancel()
-        pendingTask = Task { [debounceNanoseconds, onChange] in
-            try? await Task.sleep(nanoseconds: debounceNanoseconds)
-            guard !Task.isCancelled else { return }
-            await onChange()
+        if debounceArmed {
+            lock.unlock()
+            return
         }
+        debounceArmed = true
+        pendingTask = Task { [debounceNanoseconds, onChange, weak self] in
+            try? await Task.sleep(nanoseconds: debounceNanoseconds)
+            let cancelled = Task.isCancelled
+            if !cancelled {
+                await onChange()
+            }
+            self?.debounceCompleted()
+        }
+        lock.unlock()
+    }
+
+    /// Clears the armed flag so the next event can re-arm the debounce.
+    private func debounceCompleted() {
+        lock.lock()
+        debounceArmed = false
+        pendingTask = nil
         lock.unlock()
     }
 }

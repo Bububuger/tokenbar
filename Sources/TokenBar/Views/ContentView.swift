@@ -4,7 +4,7 @@ import TokenBarCore
 
 struct ContentView: View {
     @EnvironmentObject private var runtimeModel: TokenBarRuntimeModel
-    @State private var selectedRange = "30d"
+    @State private var selectedRange = "Today"
     @State private var sidebarProjectsCache: [UsageBreakdown] = []
     @State private var sidebarSourcesCache: [UsageBreakdown] = []
     @State private var sidebarModelsCache: [UsageBreakdown] = []
@@ -1543,6 +1543,7 @@ struct TopRightCluster: View {
                         .background(mirrorMode == mode ? TokenBarStyle.input.opacity(0.22) : TokenBarStyle.surfaceRaised, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .help(mode == .outputSpeed ? String(localized: "tb.rate.output_help") : mode.title)
                 }
             }
 

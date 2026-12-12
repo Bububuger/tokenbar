@@ -282,7 +282,7 @@ enum MenuBarMirrorMode: String, CaseIterable, Identifiable {
         case .sessions:
             "Sessions"
         case .outputSpeed:
-            "Output speed"
+            String(localized: "tb.rate.output_title")
         case .off:
             "Off"
         }
@@ -384,6 +384,8 @@ struct TokenBarRangeWindow: Sendable, Hashable {
 
 func tokenbarDaysForRange(_ selection: String) -> Int? {
     switch selection {
+    case "Today":
+        1
     case "7d":
         7
     case "90d":
@@ -401,6 +403,8 @@ func tokenbarDaysForRange(_ selection: String) -> Int? {
 
 func tokenbarRangeTitle(_ selection: String) -> String {
     switch selection {
+    case "Today":
+        "Today"
     case "7d":
         "Last 7 days"
     case "90d":
@@ -418,6 +422,8 @@ func tokenbarRangeTitle(_ selection: String) -> String {
 
 func tokenbarRangeShortLabel(_ selection: String) -> String {
     switch selection {
+    case "Today":
+        "today"
     case "7d", "30d", "90d", "1y":
         selection
     case "All":
@@ -1446,7 +1452,7 @@ func tokenbarMirrorValue(
 }
 
 /// Popover Rate-tab row value. Follows the menu bar mirror mode the same way
-/// `tokenbarMirrorValue` does — `speedMode` true shows output speed (tok/s),
+/// `tokenbarMirrorValue` does — `speedMode` true shows generation rate (tok/s),
 /// otherwise burn rate (tok/min). Non-rate mirror modes fall back to burn so
 /// the tab always labels a real metric.
 func tokenbarSliceRate(speedMode: Bool, slice: RateSlice) -> String {
@@ -2374,7 +2380,7 @@ struct TokenBarHoverBadge: View {
 }
 
 struct DateRangeControl: View {
-    let options: [String] = ["7d", "30d", "90d", "1y", "All", "Custom"]
+    let options: [String] = ["Today", "7d", "30d", "90d", "1y", "All", "Custom"]
     @Binding var selection: String
     @State private var showCustomMenu = false
     @State private var draftFrom = ""

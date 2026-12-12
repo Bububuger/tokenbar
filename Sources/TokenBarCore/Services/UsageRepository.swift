@@ -1470,19 +1470,33 @@ public struct UsageRepository: Sendable {
         // during cold-start indexing of ~120k events).
         let inserted = db.changesCount > 0
         if !inserted {
+            // Scoped Antigravity replay changes project attribution only.
+            // Missing metadata must not erase a previously resolved project.
+            if event.agent == .antigravity {
+                if let projectPath = event.projectPath {
+                    try db.execute(
+                        sql: """
+                        UPDATE usage_events SET project_path = ?, project_name = ?
+                        WHERE id = ? AND agent = ?
+                        """,
+                        arguments: [projectPath, event.projectName, event.id, AgentKind.antigravity.rawValue]
+                    )
+                }
+                return 0
+            }
             if event.agent == .codex {
                 try db.execute(
                     sql: """
                     UPDATE usage_events
                     SET model_name = COALESCE(model_name, ?), source_path = ?
-                    WHERE id = ?
+                    WHERE id = ? AND agent = ?
                     """,
-                    arguments: [event.modelName, event.sourcePath, event.id]
+                    arguments: [event.modelName, event.sourcePath, event.id, event.agent.rawValue]
                 )
             } else if event.modelName != nil {
                 try db.execute(
-                    sql: "UPDATE usage_events SET model_name = COALESCE(model_name, ?) WHERE id = ?",
-                    arguments: [event.modelName, event.id]
+                    sql: "UPDATE usage_events SET model_name = COALESCE(model_name, ?) WHERE id = ? AND agent = ?",
+                    arguments: [event.modelName, event.id, event.agent.rawValue]
                 )
             }
             // A context-line replay can re-emit an event with timing the

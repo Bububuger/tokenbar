@@ -45,6 +45,31 @@ struct RatePipelineTests {
         #expect(rate.tokensPerSecond == 2)
     }
 
+    @Test
+    func delayedCodexCountFeedsResponseSpeedNotToolReturnLatency() {
+        let records = [
+            #"{"timestamp":"2026-12-11T11:46:48.160Z","type":"response_item","payload":{"type":"custom_tool_call_output"}}"#,
+            #"{"timestamp":"2026-12-11T11:47:03.372Z","type":"response_item","payload":{"type":"reasoning"}}"#,
+            #"{"timestamp":"2026-12-11T11:47:23.186Z","type":"response_item","payload":{"type":"custom_tool_call"}}"#,
+            #"{"timestamp":"2026-12-11T11:47:23.332Z","type":"token_usage_record","payload":{"usage":{"input_tokens":307801,"cached_input_tokens":302976,"output_tokens":1686,"reasoning_output_tokens":1359}}}"#,
+            #"{"timestamp":"2026-12-11T11:47:23.505Z","type":"response_item","payload":{"type":"custom_tool_call_output"}}"#,
+            #"{"timestamp":"2026-12-11T11:47:23.506Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":307801,"cached_input_tokens":302976,"output_tokens":1686,"reasoning_output_tokens":1359}}}}"#,
+        ]
+        let parsed = CodexUsageParser.parse(
+            lines: jsonlLines(records),
+            fileURL: URL(fileURLWithPath: "/tmp/codex-delayed/session.jsonl")
+        )
+        let asOf = CodexUsageParser.parseTimestamp("2026-12-11T11:48:00Z")!
+        let slices = RateDrilldown.makeSlices(events: parsed.events, asOf: asOf)
+        #expect(parsed.events[0].outputTokens == 1686)
+        #expect(parsed.events[0].reasoningTokens == 1359)
+        #expect(parsed.events[0].inputTokens == 4825)
+        #expect(parsed.events[0].generationDurationMs == 35_172)
+        #expect(slices.count == 1)
+        #expect(slices[0].generation.sampleCount == 1)
+        #expect(abs((slices[0].generation.tokensPerSecond ?? 0) - 1686 / 35.172) < 0.0001)
+    }
+
     private func jsonlLines(_ lines: [String]) -> [JSONLLineRecord] {
         lines.enumerated().map {
             JSONLLineRecord(

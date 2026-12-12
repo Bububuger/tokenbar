@@ -210,12 +210,7 @@ public enum CodexUsageParser {
         var previousTotalUsage: RawUsage?
         var parentReplayState = ParentReplayState()
         var latestTurnContextModel: String?
-        // Dispatch boundary (user/tool dispatch record) → next token_count:
-        // generation duration is wall-clock dispatch → response end, TTFT
-        // included. The trigger is consumed by the first emitted token_count;
-        // a second count without a fresh dispatch gets nil rather than a
-        // stale interval.
-        var lastTriggerMs: Int64?
+        var generationTiming = GenerationTimingState()
         let hasReplayUnlockMarker = replayPreflight(in: lines).hasUnlockMarker
 
         for line in lines {
@@ -252,7 +247,7 @@ public enum CodexUsageParser {
                 modelName = payload?["model"] as? String ?? modelName
                 lastEmittedUsage = nil
                 previousTotalUsage = nil
-                lastTriggerMs = nil // a pre-session trigger must not leak across session boundaries
+                generationTiming = GenerationTimingState()
                 if disposition == .applyWithMissingUnlockWarning {
                     warnings.append(CodexParseWarning(
                         sourcePath: sourcePath,
@@ -279,13 +274,12 @@ public enum CodexUsageParser {
                 modelName = latestTurnContextModel ?? owner.modelName
                 lastEmittedUsage = nil
                 previousTotalUsage = nil
-                lastTriggerMs = nil
+                generationTiming = GenerationTimingState()
                 continue
             }
 
-            if !parentReplayState.isReplayingParent,
-               let triggerMs = CodexUsageParser.dispatchTriggerMs(object) {
-                lastTriggerMs = triggerMs
+            if !parentReplayState.isReplayingParent {
+                generationTiming.observe(object)
             }
 
             if !parentReplayState.isReplayingParent,
@@ -361,10 +355,10 @@ public enum CodexUsageParser {
             )
 
             let timestamp = parseTimestamp(object["timestamp"] as? String) ?? .distantPast
-            let endMs = timestamp.tokenBarMillisecondsSince1970
-            let startMs = lastTriggerMs
-            lastTriggerMs = nil
-            let generationStartMs = (startMs != nil && startMs! < endMs) ? startMs : nil
+            let timing = generationTiming.consume(
+                endMs: timestamp.tokenBarMillisecondsSince1970,
+                usage: lastUsage.flatMap(parseRawUsage)
+            )
             let normalizedProjectPath = projectPath
             let normalizedProjectName = normalizedProjectPath
                 .map { URL(fileURLWithPath: $0).lastPathComponent }
@@ -388,8 +382,8 @@ public enum CodexUsageParser {
                     sourcePath: sourcePath,
                     parser: .codex,
                     confidence: 1.0,
-                    generationStartMs: generationStartMs,
-                    generationEndMs: generationStartMs != nil ? endMs : nil
+                    generationStartMs: timing?.start,
+                    generationEndMs: timing?.end
                 )
             )
         }
@@ -421,8 +415,7 @@ public enum CodexUsageParser {
         var previousTotalUsage: RawUsage?
         var parentReplayState = ParentReplayState()
         var latestTurnContextModel: String?
-        // See sync parse: dispatch boundary → next token_count pairing.
-        var lastTriggerMs: Int64?
+        var generationTiming = GenerationTimingState()
         let hasReplayUnlockMarker = replayPreflight(in: lines).hasUnlockMarker
         var sliceStartedAt = Date()
         var linesSinceThrottle = 0
@@ -444,11 +437,9 @@ public enum CodexUsageParser {
                 continue
             }
 
-            if !parentReplayState.isReplayingParent,
-               let triggerMs = CodexUsageParser.dispatchTriggerMs(object) {
-                lastTriggerMs = triggerMs
+            if !parentReplayState.isReplayingParent {
+                generationTiming.observe(object)
             }
-
             if let type = object["type"] as? String, type == "session_meta" {
                 let payload = object["payload"] as? [String: Any]
                 let disposition = parentReplayState.observeSessionMetadata(
@@ -464,7 +455,7 @@ public enum CodexUsageParser {
                     modelName = payload?["model"] as? String ?? modelName
                     lastEmittedUsage = nil
                     previousTotalUsage = nil
-                    lastTriggerMs = nil
+                    generationTiming = GenerationTimingState()
                     if disposition == .applyWithMissingUnlockWarning {
                         warnings.append(CodexParseWarning(
                             sourcePath: sourcePath,
@@ -486,7 +477,7 @@ public enum CodexUsageParser {
                 modelName = latestTurnContextModel ?? owner.modelName
                 lastEmittedUsage = nil
                 previousTotalUsage = nil
-                lastTriggerMs = nil
+                generationTiming = GenerationTimingState()
             } else if !parentReplayState.isReplayingParent,
                       let prompt = extractUserPrompt(
                 object: object,
@@ -548,10 +539,10 @@ public enum CodexUsageParser {
                         lineNumber: lineNumber
                     )
                     let timestamp = parseTimestamp(object["timestamp"] as? String) ?? .distantPast
-                    let endMs = timestamp.tokenBarMillisecondsSince1970
-                    let startMs = lastTriggerMs
-                    lastTriggerMs = nil
-                    let generationStartMs = (startMs != nil && startMs! < endMs) ? startMs : nil
+                    let timing = generationTiming.consume(
+                        endMs: timestamp.tokenBarMillisecondsSince1970,
+                        usage: lastUsage.flatMap(parseRawUsage)
+                    )
                     let normalizedProjectPath = projectPath
                     let normalizedProjectName = normalizedProjectPath
                         .map { URL(fileURLWithPath: $0).lastPathComponent }
@@ -575,8 +566,8 @@ public enum CodexUsageParser {
                             sourcePath: sourcePath,
                             parser: .codex,
                             confidence: 1.0,
-                            generationStartMs: generationStartMs,
-                            generationEndMs: generationStartMs != nil ? endMs : nil
+                            generationStartMs: timing?.start,
+                            generationEndMs: timing?.end
                         )
                     )
                 }
@@ -919,37 +910,75 @@ public enum CodexUsageParser {
             .path
     }
 
-    /// A record marks a model dispatch boundary — the start of a generation —
-    /// when it is dispatch input rather than an emitted response: a user
-    /// `message`, a tool/shell output (`*_output`, `local_shell_call`), or an
-    /// `event_msg` lifecycle marker (`task_started`, `turn_started`,
-    /// `user_message`). Assistant output (`message` with role assistant,
-    /// `reasoning`, `agent_message`) and `token_count` itself are not
-    /// boundaries.
-    private static func dispatchTriggerMs(_ object: [String: Any]) -> Int64? {
-        guard let type = object["type"] as? String,
-              let payload = object["payload"] as? [String: Any],
-              let payloadType = payload["type"] as? String else {
-            return nil
+    /// `token_count` may be logged AFTER the response's tool results. Those
+    /// results dispatch the NEXT response; they must not replace the completed
+    /// response's start. New rollouts record usage at response completion, while
+    /// older rollouts can be bounded by emitted tool calls before tool return.
+    private struct GenerationTimingState {
+        private var startMs: Int64?
+        private var needsModelOutput = false
+        private var lastModelOutputMs: Int64?
+        private var lastToolCallMs: Int64?
+        private var completed: (start: Int64?, end: Int64, usage: RawUsage?)?
+
+        mutating func observe(_ object: [String: Any]) {
+            guard let type = object["type"] as? String,
+                  let payload = object["payload"] as? [String: Any],
+                  let timestamp = parseTimestamp(object["timestamp"] as? String) else { return }
+            let ms = timestamp.tokenBarMillisecondsSince1970
+            let itemType = payload["type"] as? String
+            if type == "token_usage_record" {
+                if completed == nil {
+                    completed = (
+                        needsModelOutput && lastModelOutputMs == nil ? nil : startMs,
+                        ms,
+                        (payload["usage"] as? [String: Any]).flatMap(parseRawUsage)
+                    )
+                    startMs = nil
+                    lastModelOutputMs = nil
+                    lastToolCallMs = nil
+                }
+            } else if (type == "response_item" && itemType == "message" && payload["role"] as? String == "user")
+                || (type == "event_msg" && ["task_started", "turn_started", "user_message"].contains(itemType ?? "")) {
+                startMs = ms
+                needsModelOutput = false
+                lastModelOutputMs = nil
+                lastToolCallMs = nil
+                completed = nil
+            } else if type == "response_item", let itemType {
+                if itemType.hasSuffix("_output") {
+                    if completed == nil, let end = lastToolCallMs {
+                        completed = (startMs, end, nil)
+                    }
+                    startMs = ms
+                    needsModelOutput = true
+                    lastModelOutputMs = nil
+                    lastToolCallMs = nil
+                } else if itemType == "reasoning" || itemType.hasSuffix("_call")
+                    || (itemType == "message" && payload["role"] as? String == "assistant") {
+                    lastModelOutputMs = ms
+                    if itemType.hasSuffix("_call") { lastToolCallMs = ms }
+                }
+            }
         }
-        let isTrigger: Bool
-        switch type {
-        case "response_item":
-            isTrigger = (payloadType == "message" && (payload["role"] as? String) == "user")
-                || payloadType == "local_shell_call"
-                || payloadType.hasSuffix("_output")
-        case "event_msg":
-            isTrigger = payloadType == "task_started"
-                || payloadType == "turn_started"
-                || payloadType == "user_message"
-        default:
-            isTrigger = false
+
+        mutating func consume(endMs: Int64, usage: RawUsage?) -> (start: Int64, end: Int64)? {
+            if let response = completed {
+                completed = nil
+                if let recordedUsage = response.usage, recordedUsage != usage { return nil }
+                guard let start = response.start, start < response.end else { return nil }
+                return (start, response.end)
+            }
+            // A tool return alone cannot tell us whether a delayed count is
+            // for the previous response. Require evidence of the next response.
+            guard !needsModelOutput || lastModelOutputMs != nil else { return nil }
+            let start = startMs
+            startMs = nil
+            lastModelOutputMs = nil
+            lastToolCallMs = nil
+            guard let start, start < endMs else { return nil }
+            return (start, endMs)
         }
-        guard isTrigger,
-              let timestamp = parseTimestamp(object["timestamp"] as? String) else {
-            return nil
-        }
-        return timestamp.tokenBarMillisecondsSince1970
     }
 
     static func parseTimestamp(_ value: String?) -> Date? {

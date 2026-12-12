@@ -229,7 +229,7 @@ private struct TokenBarStatusItem: View {
             return "TokenBar, burn \(displayedMirror), status \(stateText)\(pausedSuffix)"
         }
         if mirrorMode == .outputSpeed {
-            return "TokenBar, output speed \(displayedMirror), status \(stateText)\(pausedSuffix)"
+            return "TokenBar, \(String(localized: "tb.rate.output_title")) \(displayedMirror), status \(stateText)\(pausedSuffix). \(String(localized: "tb.rate.output_help"))"
         }
         return "TokenBar, today \(tokens) tokens, status \(stateText)\(pausedSuffix)"
     }

@@ -5,7 +5,23 @@ public enum WarpUsageParser {
     public static func parse(databaseURL: URL, watermark: SourceWatermark? = nil) throws -> UsageSourceLoadResult {
         var configuration = Configuration()
         configuration.readonly = true
-        let queue = try DatabaseQueue(path: databaseURL.path, configuration: configuration)
+        // Bound only the observed stalled-open operation. A pending open is
+        // shared per path; subsequent refreshes can retry once it completes.
+        guard let queue = try WarpOpenGate.shared.openWithDeadline(path: databaseURL.path, configuration: configuration) else {
+            return UsageSourceLoadResult(
+                events: [],
+                prompts: [],
+                nextWatermarks: [],
+                warnings: [
+                    UsageSourceWarning(
+                        sourceName: "Warp",
+                        sourcePath: databaseURL.path,
+                        lineNumber: nil,
+                        message: "database open exceeded \(Int(WarpOpenGate.deadlineSeconds))s or is still pending; will retry on a later refresh"
+                    )
+                ]
+            )
+        }
 
         return try queue.read { db in
             let currentFingerprint = try? JSONLIncrementalReader.fingerprint(at: databaseURL.path)
@@ -204,5 +220,72 @@ struct WarpModelTokenUsage: Decodable {
         case warpTokens
         case totalTokens
         case byokTokens
+    }
+}
+
+
+/// A timed-out open stays single-flight until it finishes. Different database
+/// paths remain independent, and completion allows the next refresh to retry.
+final class WarpOpenGate: @unchecked Sendable {
+    static let shared = WarpOpenGate()
+    static let deadlineSeconds: TimeInterval = 5
+
+    private final class Attempt: @unchecked Sendable {
+        let completion = DispatchGroup()
+        var result: Result<DatabaseQueue, Error>?
+
+        init() {
+            completion.enter()
+        }
+    }
+
+    private let lock = NSLock()
+    private var attempts: [String: Attempt] = [:]
+    private let timeout: TimeInterval
+    private let open: @Sendable (String, Configuration) throws -> DatabaseQueue
+
+    init(
+        timeout: TimeInterval = WarpOpenGate.deadlineSeconds,
+        open: @escaping @Sendable (String, Configuration) throws -> DatabaseQueue = {
+            try DatabaseQueue(path: $0, configuration: $1)
+        }
+    ) {
+        self.timeout = timeout
+        self.open = open
+    }
+
+    func openWithDeadline(path: String, configuration: Configuration) throws -> DatabaseQueue? {
+        let key = URL(fileURLWithPath: path).standardizedFileURL.path
+        lock.lock()
+        let attempt: Attempt
+        if let pending = attempts[key] {
+            attempt = pending
+        } else {
+            attempt = Attempt()
+            attempts[key] = attempt
+            // A blocking caller must not exhaust the same global worker pool
+            // on which its open is queued.
+            DispatchQueue(label: "TokenBar.WarpOpen", qos: .utility).async { [self, attempt] in
+                let result = Result { try open(path, configuration) }
+                lock.lock()
+                attempt.result = result
+                lock.unlock()
+                attempt.completion.leave()
+            }
+        }
+        lock.unlock()
+
+        guard attempt.completion.wait(timeout: .now() + timeout) == .success else {
+            return nil
+        }
+        lock.lock()
+        let result = attempt.result
+        // Preserve a completion that arrived after every caller timed out:
+        // the next refresh consumes its real result (including its error).
+        if attempts[key] === attempt {
+            attempts.removeValue(forKey: key)
+        }
+        lock.unlock()
+        return try result!.get()
     }
 }

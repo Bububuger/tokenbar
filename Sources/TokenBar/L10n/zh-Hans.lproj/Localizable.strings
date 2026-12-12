@@ -24,5 +24,7 @@
 "tb.failed" = "失败";
 "tb.rate.tab" = "速度";
 "tb.rate.burn_header" = "烧速 · 10m";
-"tb.rate.output_header" = "吐字速 · 10m";
+"tb.rate.output_header" = "生成速率 · 10m";
 "tb.rate.empty" = "最近 10 分钟无活动。";
+"tb.rate.output_title" = "生成速率";
+"tb.rate.output_help" = "输出 token 含推理；耗时含首字等待。按各响应输出 token 总数 ÷ 各响应耗时之和计算，非可见文本逐字速度，也非并发总吞吐量。";

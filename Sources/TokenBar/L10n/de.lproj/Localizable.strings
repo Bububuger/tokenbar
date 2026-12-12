@@ -24,5 +24,7 @@
 "tb.failed" = "fehlgeschlagen";
 "tb.rate.tab" = "Rate";
 "tb.rate.burn_header" = "Burnrate · 10m";
-"tb.rate.output_header" = "Ausgabetempo · 10m";
+"tb.rate.output_header" = "Generierungsrate · 10m";
 "tb.rate.empty" = "Keine Aktivität in den letzten 10 Minuten.";
+"tb.rate.output_title" = "Generierungsrate";
+"tb.rate.output_help" = "Ausgabetokens enthalten Reasoning; die Dauer enthält die Wartezeit bis zum ersten Token. Summe der Ausgabetokens ÷ Summe der Antwortzeiten, nicht die sichtbare Textgeschwindigkeit oder der parallele Gesamtdurchsatz.";

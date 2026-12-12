@@ -680,6 +680,7 @@ struct CodexUsageParserTests {
             userDispatch(timestamp: "2026-07-24T00:00:01.000Z"),
             timedTokenCount(timestamp: "2026-07-24T00:00:02.000Z", input: 10, output: 5),
             functionCallOutputDispatch(timestamp: "2026-07-24T00:00:04.000Z"),
+            modelItem(timestamp: "2026-07-24T00:00:05.000Z", type: "reasoning"),
             timedTokenCount(timestamp: "2026-07-24T00:00:06.000Z", input: 20, output: 7),
         ])
 
@@ -720,6 +721,111 @@ struct CodexUsageParserTests {
 
         #expect(result.events.count == 2)
         #expect(result.events.allSatisfy { $0.generationDurationMs == nil })
+    }
+
+    @Test(arguments: [false, true])
+    func delayedCountUsesCompletedResponseAndPreservesNextDispatch(hasUsageRecord: Bool) async {
+        var lines = [
+            sessionMetadata(id: "timing"),
+            userDispatch(timestamp: "2026-12-11T11:45:45.112Z"),
+            modelItem(timestamp: "2026-12-11T11:46:47.556Z", type: "custom_tool_call"),
+        ]
+        if hasUsageRecord {
+            lines.append(#"{"timestamp":"2026-12-11T11:46:47.739Z","type":"token_usage_record","payload":{"usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":3062,"reasoning_output_tokens":0}}}"#)
+        }
+        lines += [
+            functionCallOutputDispatch(timestamp: "2026-12-11T11:46:48.160Z"),
+            timedTokenCount(timestamp: "2026-12-11T11:46:48.163Z", input: 10, output: 3062),
+            modelItem(timestamp: "2026-12-11T11:47:23.186Z", type: "custom_tool_call"),
+            #"{"timestamp":"2026-12-11T11:47:23.332Z","type":"token_usage_record","payload":{"usage":{"input_tokens":20,"cached_input_tokens":0,"output_tokens":1686,"reasoning_output_tokens":0}}}"#,
+            functionCallOutputDispatch(timestamp: "2026-12-11T11:47:23.505Z"),
+            timedTokenCount(timestamp: "2026-12-11T11:47:23.506Z", input: 20, output: 1686),
+        ]
+        let sync = parseJSONLines(lines)
+        let async = await parseJSONLinesAsync(lines)
+        #expect(sync.events == async.events)
+        #expect(sync.events.map(\.outputTokens) == [3062, 1686])
+        #expect(sync.events[0].generationDurationMs == (hasUsageRecord ? 62_627 : 62_444))
+        #expect(sync.events[1].generationStartMs == ms("2026-12-11T11:46:48.160Z"))
+        #expect(sync.events[1].generationDurationMs == 35_172)
+    }
+
+    @Test
+    func concurrentToolResultsDoNotReplaceCompletedGeneration() async {
+        let lines = [
+            sessionMetadata(id: "parallel"),
+            userDispatch(timestamp: "2026-07-24T00:00:01.000Z"),
+            modelItem(timestamp: "2026-07-24T00:00:03.000Z", type: "function_call"),
+            modelItem(timestamp: "2026-07-24T00:00:03.100Z", type: "function_call"),
+            functionCallOutputDispatch(timestamp: "2026-07-24T00:00:08.000Z"),
+            functionCallOutputDispatch(timestamp: "2026-07-24T00:00:09.000Z"),
+            timedTokenCount(timestamp: "2026-07-24T00:00:09.001Z", input: 10, output: 100),
+            modelItem(timestamp: "2026-07-24T00:00:11.000Z", type: "reasoning"),
+            timedTokenCount(timestamp: "2026-07-24T00:00:12.000Z", input: 20, output: 50),
+        ]
+        let sync = parseJSONLines(lines)
+        let async = await parseJSONLinesAsync(lines)
+        #expect(sync.events == async.events)
+        #expect(sync.events.map(\.generationDurationMs) == [2_100, 3_000])
+    }
+
+    @Test
+    func toolResultWithoutResponseEvidenceCannotTimeDelayedCount() async {
+        // An incremental slice can begin after the previous response's start
+        // and end. Retain its usage, but never time it from the next tool return.
+        let lines = [
+            functionCallOutputDispatch(timestamp: "2026-07-24T00:00:09.000Z"),
+            timedTokenCount(timestamp: "2026-07-24T00:00:09.001Z", input: 10, output: 1686),
+            modelItem(timestamp: "2026-07-24T00:00:11.000Z", type: "reasoning"),
+            timedTokenCount(timestamp: "2026-07-24T00:00:12.000Z", input: 20, output: 50),
+        ]
+        let sync = parseJSONLines(lines)
+        let async = await parseJSONLinesAsync(lines)
+        #expect(sync.events == async.events)
+        #expect(sync.events.map(\.generationDurationMs) == [nil, 3_000])
+        #expect(sync.events.map(\.outputTokens) == [1686, 50])
+    }
+
+    @Test
+    func countBeforeToolReturnAndPartialCountsNeverReuseAConsumedStart() async {
+        let lines = [
+            userDispatch(timestamp: "2026-07-24T00:00:01.000Z"),
+            modelItem(timestamp: "2026-07-24T00:00:03.000Z", type: "local_shell_call"),
+            timedTokenCount(timestamp: "2026-07-24T00:00:03.100Z", input: 10, output: 100),
+            timedTokenCount(timestamp: "2026-07-24T00:00:03.200Z", input: 11, output: 110),
+            functionCallOutputDispatch(timestamp: "2026-07-24T00:00:09.000Z"),
+            timedTokenCount(timestamp: "2026-07-24T00:00:09.001Z", input: 11, output: 110),
+            modelItem(timestamp: "2026-07-24T00:00:11.000Z", type: "reasoning"),
+            timedTokenCount(timestamp: "2026-07-24T00:00:12.000Z", input: 20, output: 50),
+        ]
+        let sync = parseJSONLines(lines)
+        let async = await parseJSONLinesAsync(lines)
+        #expect(sync.events == async.events)
+        #expect(sync.events.map(\.generationDurationMs) == [2_100, nil, 3_000])
+    }
+
+    @Test
+    func unmatchedUsageCompletionCannotTimeAnotherCount() async {
+        let lines = [
+            userDispatch(timestamp: "2026-07-24T00:00:01.000Z"),
+            modelItem(timestamp: "2026-07-24T00:00:03.000Z", type: "custom_tool_call"),
+            #"{"timestamp":"2026-07-24T00:00:03.100Z","type":"token_usage_record","payload":{"usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":100,"reasoning_output_tokens":0}}}"#,
+            functionCallOutputDispatch(timestamp: "2026-07-24T00:00:09.000Z"),
+            timedTokenCount(timestamp: "2026-07-24T00:00:09.001Z", input: 11, output: 110),
+            modelItem(timestamp: "2026-07-24T00:00:11.000Z", type: "reasoning"),
+            timedTokenCount(timestamp: "2026-07-24T00:00:12.000Z", input: 20, output: 50),
+        ]
+        let sync = parseJSONLines(lines)
+        let async = await parseJSONLinesAsync(lines)
+        #expect(sync.events == async.events)
+        #expect(sync.events.map(\.generationDurationMs) == [nil, 3_000])
+        #expect(sync.events.map(\.outputTokens) == [110, 50])
+    }
+
+    private func modelItem(timestamp: String, type: String) -> String {
+        """
+        {"timestamp":"\(timestamp)","type":"response_item","payload":{"type":"\(type)"}}
+        """
     }
 
     private func fixtureURL(named name: String) throws -> URL {

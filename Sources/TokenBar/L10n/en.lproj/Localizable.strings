@@ -24,5 +24,7 @@
 "tb.failed" = "failed";
 "tb.rate.tab" = "Rate";
 "tb.rate.burn_header" = "Burn rate · 10m";
-"tb.rate.output_header" = "Output speed · 10m";
+"tb.rate.output_header" = "Generation rate · 10m";
 "tb.rate.empty" = "No activity in the last 10 minutes.";
+"tb.rate.output_title" = "Generation rate";
+"tb.rate.output_help" = "Output tokens include reasoning; durations include time to first token. Sum of response output tokens ÷ sum of response durations, not visible-text streaming speed or concurrent total throughput.";

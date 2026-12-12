@@ -37,7 +37,8 @@ public struct AntigravityUsageEventSource: InspectableUsageEventSource, Resource
             roots: roots,
             fileManager: fileManager
         )
-        return try await JSONLWatermarkLoader.load(
+        var workspaces: AntigravityWorkspaceIndex?
+        let result = try await JSONLWatermarkLoader.load(
             files: files,
             agent: agent,
             sourceName: sourceName,
@@ -45,8 +46,21 @@ public struct AntigravityUsageEventSource: InspectableUsageEventSource, Resource
             referenceDate: referenceDate,
             resourceThrottle: resourceThrottle
         ) { lines, fileURL in
-            AntigravityUsageParser.parse(lines: lines, fileURL: fileURL)
+            if workspaces == nil {
+                workspaces = AntigravityWorkspaceIndex(files: files)
+            }
+            return AntigravityUsageParser.parse(
+                lines: lines,
+                fileURL: fileURL,
+                workspacePath: workspaces?.workspacePath(for: fileURL)
+            )
         }
+        return UsageSourceLoadResult(
+            events: result.events,
+            prompts: result.prompts,
+            nextWatermarks: result.nextWatermarks,
+            warnings: result.warnings + (workspaces?.warnings ?? [])
+        )
     }
 
     public func status(referenceDate: Date, calendar: Calendar) async -> UsageDataSourceStatus {

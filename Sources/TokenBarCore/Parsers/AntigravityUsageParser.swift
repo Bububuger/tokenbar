@@ -17,7 +17,8 @@ import Foundation
 public enum AntigravityUsageParser {
     public static func parse(
         lines: [JSONLLineRecord],
-        fileURL: URL
+        fileURL: URL,
+        workspacePath: String? = nil
     ) -> ParseResult {
         let sourcePath = fileURL.path
         var events: [UsageEvent] = []
@@ -45,7 +46,9 @@ public enum AntigravityUsageParser {
             let model = stringValue(object, "model", "model_id", "modelId")
                 ?? stringValue(usage, "model", "model_id", "modelId")
             let timestamp = resolveTimestamp(object) ?? .distantPast
-            let projectPath = (object["cwd"] as? String) ?? (object["workspace"] as? String)
+            let projectPath = stringValue(object, "cwd", "workspace")
+                .flatMap(AntigravityWorkspaceIndex.canonicalPath)
+                ?? workspacePath
 
             events.append(
                 UsageEvent(

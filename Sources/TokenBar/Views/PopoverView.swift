@@ -308,8 +308,9 @@ struct PopoverView: View {
                 if selectedTab == .rate {
                     Text(rateHeaderKey)
                         .font(.subheadline.weight(.semibold))
+                        .help(speedMode ? String(localized: "tb.rate.output_help") : "")
                 } else {
-                    Text("Rankings · 30d")
+                    Text("Rankings · Today")
                         .font(.subheadline.weight(.semibold))
                 }
                 Spacer()
@@ -412,8 +413,8 @@ struct PopoverView: View {
     /// model children are sorted the same way and capped at 4. Swift's sort
     /// is stable, so ties keep the deterministic order `RateDrilldown` emits
     /// (agent rawValue, then model name).
-    private var rateSliceGroups: [RateSliceGroup] {
-        let slices = RateDrilldown.makeSlices(events: runtimeModel.events)
+    private func rateSliceGroups(asOf: Date) -> [RateSliceGroup] {
+        let slices = RateDrilldown.makeSlices(events: runtimeModel.events, asOf: asOf)
         var groups: [RateSliceGroup] = []
         var indexByAgent: [AgentKind: Int] = [:]
         for slice in slices {
@@ -439,17 +440,19 @@ struct PopoverView: View {
 
     @ViewBuilder
     private var rateRows: some View {
-        let groups = rateSliceGroups
-        if groups.isEmpty {
-            Text(LocalizedStringKey("tb.rate.empty"))
-                .font(.caption)
-                .foregroundStyle(TokenBarStyle.muted)
-                .padding(.vertical, 10)
-        } else {
-            ForEach(groups) { group in
-                rateRow(slice: group.agentSlice, isChild: false)
-                ForEach(group.modelSlices, id: \.self) { slice in
-                    rateRow(slice: slice, isChild: true)
+        TimelineView(.periodic(from: Date(), by: 30)) { context in
+            let groups = rateSliceGroups(asOf: context.date)
+            if groups.isEmpty {
+                Text(LocalizedStringKey("tb.rate.empty"))
+                    .font(.caption)
+                    .foregroundStyle(TokenBarStyle.muted)
+                    .padding(.vertical, 10)
+            } else {
+                ForEach(groups) { group in
+                    rateRow(slice: group.agentSlice, isChild: false)
+                    ForEach(group.modelSlices, id: \.self) { slice in
+                        rateRow(slice: slice, isChild: true)
+                    }
                 }
             }
         }
@@ -489,7 +492,7 @@ struct PopoverView: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(Divider(), alignment: .bottom)
-        .help("\(slice.agent.displayName)\(isChild ? " · \(name)" : "")\nn=\(sampleCount) · \(value)")
+        .help("\(slice.agent.displayName)\(isChild ? " · \(name)" : "")\nn=\(sampleCount) · \(value)\(speedMode ? "\n" + String(localized: "tb.rate.output_help") : "")")
     }
 
     private var footer: some View {

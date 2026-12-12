@@ -43,6 +43,14 @@ struct TokenBarPopoverSnapshot: Sendable, Hashable {
     ) -> TokenBarPopoverSnapshot {
         let started = Date()
         let todayStart = calendar.startOfDay(for: referenceDate)
+        // Pricing/plugin changes and indexing diagnostics can rebuild this
+        // view before the next store refresh, including across local midnight
+        // or a time-zone change. Keep every ranking on the same calendar day.
+        let snapshot = snapshot.last30Days.last?.date == todayStart
+            ? snapshot
+            : UsageAggregator.makeSnapshot(
+                from: events, referenceDate: referenceDate, calendar: calendar
+            ).with(warningCount: snapshot.warningCount)
         let tomorrowStart = calendar.date(byAdding: .day, value: 1, to: todayStart) ?? referenceDate
         let yesterdayStart = calendar.date(byAdding: .day, value: -1, to: todayStart) ?? todayStart
         let last30Start = calendar.date(byAdding: .day, value: -29, to: todayStart) ?? todayStart
@@ -71,12 +79,14 @@ struct TokenBarPopoverSnapshot: Sendable, Hashable {
                 yesterdayTotal += eventTokens
             }
 
-            guard event.timestamp >= last30Start && event.timestamp < tomorrowStart else {
+            if event.timestamp >= last30Start && event.timestamp < tomorrowStart {
+                last30Cost += eventCost
+            }
+            guard event.timestamp >= todayStart && event.timestamp < tomorrowStart else {
                 continue
             }
 
             let projectIdentity = event.projectPath?.isEmpty == false ? event.projectPath! : event.projectName
-            last30Cost += eventCost
             projectCosts[projectIdentity, default: 0] += eventCost
             agentCosts[agentName, default: 0] += eventCost
             projectAgentTokens[projectIdentity, default: [:]][agentName, default: 0] += eventTokens
@@ -105,8 +115,8 @@ struct TokenBarPopoverSnapshot: Sendable, Hashable {
             hourlyActivityText = "no peak yet"
         }
 
-        let last30Total = snapshot.last30Summary.totalTokens
-        let projectRows = snapshot.topProjects
+        let todayTotal = snapshot.today.totalTokens
+        let projectRows = snapshot.topProjectsToday
             .filter { $0.summary.totalTokens > 0 }
             .prefix(5)
             .map { row in
@@ -122,7 +132,7 @@ struct TokenBarPopoverSnapshot: Sendable, Hashable {
                     agentName: nil
                 )
             }
-        let agentRows = snapshot.topAgents
+        let agentRows = snapshot.topAgentsToday
             .filter { $0.summary.totalTokens > 0 }
             .prefix(5)
             .map { row in
@@ -132,10 +142,11 @@ struct TokenBarPopoverSnapshot: Sendable, Hashable {
                     subtitle: rankedNames(agentModelTokens[row.name], fallback: "agent share"),
                     summary: row.summary,
                     cost: agentCosts[row.name] ?? 0,
-                    badge: shareText(row.summary.totalTokens, total: last30Total),
+                    badge: shareText(row.summary.totalTokens, total: todayTotal),
                     agentName: row.name
                 )
             }
+        let modelTotalTokens = modelTotals.values.reduce(0) { $0 + $1.totalTokens }
         let modelRows = modelTotals
             .filter { $0.value.totalTokens > 0 }
             .map { name, model in
@@ -146,8 +157,7 @@ struct TokenBarPopoverSnapshot: Sendable, Hashable {
                 cacheCreationTokens: model.cacheCreationTokens
             )
             let agentName = topName(model.agentTokens, fallback: "Local")
-            let totalTokens = modelTotals.values.reduce(0) { $0 + $1.totalTokens }
-            let percentage = totalTokens > 0 ? Double(summary.totalTokens) / Double(totalTokens) : 0
+            let percentage = modelTotalTokens > 0 ? Double(summary.totalTokens) / Double(modelTotalTokens) : 0
             return TokenBarPopoverRankingRow(
                 kind: .model,
                 name: name,

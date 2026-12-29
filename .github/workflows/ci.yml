@@ -53,8 +53,20 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install xcodegen
-        run: brew install xcodegen
+      - name: Install xcodegen (pinned version check)
+        env:
+          # Must match the XcodeGen that produced committed TokenBar.xcodeproj.
+          # Brew formula drifts (2.46+ target order, 2.47+ LastUpgradeCheck 1600 /
+          # buildArchitectures) break the no-diff check below.
+          XCODEGEN_VERSION: "2.49.1"
+        run: |
+          brew install xcodegen
+          installed="$(xcodegen --version | awk '{print $NF}')"
+          echo "xcodegen version: ${installed}"
+          if [ "${installed}" != "${XCODEGEN_VERSION}" ]; then
+            echo "::error::Expected xcodegen ${XCODEGEN_VERSION}, got ${installed}. Regenerate TokenBar.xcodeproj with the new version, bump XCODEGEN_VERSION, and re-run."
+            exit 1
+          fi
 
       - name: xcodegen generate (no diff)
         run: |

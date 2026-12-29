@@ -1,6 +1,9 @@
 name: TokenBar
 options:
   bundleIdPrefix: com.javis
+  # Keep in sync with XcodeGen defaults (2.47+) so LastUpgradeCheck /
+  # LastUpgradeVersion stay stable across local and CI regeneration.
+  xcodeVersion: "16.0"
   deploymentTarget:
     macOS: "14.0"
   createIntermediateGroups: true
@@ -125,10 +128,11 @@ targets:
   TokenBarTests:
     type: bundle.unit-test
     platform: macOS
+    # Fixtures are non-source files under this path; XcodeGen places them in
+    # Copy Bundle Resources. A top-level `resources:` key is not valid and is
+    # ignored (warned) by XcodeGen 2.49+.
     sources:
       - path: Tests/TokenBarCoreTests
-    resources:
-      - path: Tests/TokenBarCoreTests/Fixtures
     dependencies:
       - target: TokenBarCore
       - package: GRDB

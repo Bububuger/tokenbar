@@ -53,11 +53,22 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install xcodegen
-        run: brew install xcodegen
+      - name: Install pinned xcodegen
+        env:
+          # Pin to the release that matches committed TokenBar.xcodeproj.
+          # Unpinned `brew install xcodegen` drifts (2.46+ target order,
+          # 2.47+ LastUpgradeCheck 1600 / buildArchitectures) and fails this job.
+          XCODEGEN_VERSION: "2.49.1"
+        run: |
+          curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip" -o /tmp/xcodegen.zip
+          rm -rf /tmp/xcodegen
+          unzip -q /tmp/xcodegen.zip -d /tmp
+          echo "/tmp/xcodegen/bin" >> "$GITHUB_PATH"
+          "/tmp/xcodegen/bin/xcodegen" --version
 
       - name: xcodegen generate (no diff)
         run: |
+          xcodegen --version
           xcodegen generate --spec project.yml --project .
           # If regeneration produced any tracked-file diff, fail loudly.
           if ! git diff --quiet -- TokenBar.xcodeproj; then
